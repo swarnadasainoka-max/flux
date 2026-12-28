@@ -955,6 +955,26 @@ function makeConversationTitle(prompt) {
   return cleaned.length > 32 ? `${cleaned.slice(0, 32)}...` : cleaned || 'Conversation';
 }
 
+const QUICK_ACTION_RE = /\b(build|make|create|write|edit|fix|code|app|site|web|file|folder|install|run|cmd|terminal|pc|game|play|screen|click|image|logo|video|voice|audio|music|deploy|vercel|github|push|open|download|python|react|node|html|css|js|pos|hadanna|karanna|hoda|danna)\b/i;
+
+function isQuickChatPrompt(text) {
+  const clean = String(text || '').trim();
+  if (!clean || clean.length > 75) return false;
+  if (clean.includes('\n')) return false;
+  return !QUICK_ACTION_RE.test(clean);
+}
+
+let sessionFallbackModel = null;
+let sessionFallbackExpiry = 0;
+
+function getEffectiveModel() {
+  const chosen = state.settings.model || 'gemini-helium';
+  if (sessionFallbackModel && Date.now() < sessionFallbackExpiry && chosen === 'gemini-helium') {
+    return sessionFallbackModel;
+  }
+  return chosen;
+}
+
 export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpenPreview } = {}) {
   const prompt = String(userPrompt || '').trim();
   if (!prompt || state.isGenerating) return;
@@ -1023,14 +1043,15 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   const envMode = state.settings.envMode || 'Remote';
   const execMode = state.settings.execMode || 'Turbo';
+  const quickChat = envMode === 'Chat' || (mentionedFiles.length === 0 && isQuickChatPrompt(prompt));
   const defaultInstruction =
-    envMode === 'Chat'
+    quickChat
       ? SYSTEM_INSTRUCTION_CHAT
       : execMode === 'Plan'
         ? SYSTEM_INSTRUCTION_PLAN
         : SYSTEM_INSTRUCTION_AGENT;
   const systemInstruction = state.settings.customSystemPrompt?.trim() || defaultInstruction;
-  const maxSteps = Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
+  const maxSteps = quickChat ? 1 : Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
 
   const connectedList = [];
   if (pcBridgeState.connected) {
@@ -1047,7 +1068,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
   }
 
   let contextualInput = prompt;
-  if (envMode !== 'Chat') {
+  if (!quickChat) {
     const fileKeys = Object.keys(proj.files);
     const fileListSummary = fileKeys.length > 0 ? fileKeys.join(', ') : '(empty workspace — no files yet)';
     const folderNote = proj.localFolderName ? ` | Local PC Folder: "${proj.localFolderName}"` : '';
@@ -1075,11 +1096,16 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
   };
 
   try {
-    const tools = buildToolDeclarations({
-      envMode,
-      execMode,
-      includeGoogleSearch: Boolean(state.settings.searchGrounding)
-    });
+    const tools = quickChat
+      ? (state.settings.searchGrounding ? [{ type: 'google_search' }] : [])
+      : buildToolDeclarations({
+          envMode,
+          execMode,
+          includeGoogleSearch: Boolean(state.settings.searchGrounding)
+        });
+
+    const activeRequestModel = getEffectiveModel();
+    assistantMsg.model = activeRequestModel;
 
     for (let stepTurn = 0; stepTurn < maxSteps; stepTurn++) {
       const pendingCallsByIndex = new Map();
@@ -1088,15 +1114,19 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       let turnTextReceived = false;
 
       const generationConfig = {};
-      if (state.settings.thinkingSummaries) {
-        generationConfig.thinking_summaries = 'auto';
-      }
-      if (state.settings.thinkingEffort) {
-        generationConfig.thinking_level = state.settings.thinkingEffort;
+      if (quickChat) {
+        generationConfig.thinking_level = 'low';
+      } else {
+        if (state.settings.thinkingSummaries) {
+          generationConfig.thinking_summaries = 'auto';
+        }
+        if (state.settings.thinkingEffort) {
+          generationConfig.thinking_level = state.settings.thinkingEffort;
+        }
       }
 
       const payload = {
-        model: state.settings.model,
+        model: activeRequestModel,
         apiVersion: state.settings.apiVersion || 'v1',
         input: currentInput,
         system_instruction: systemInstruction,
@@ -1114,6 +1144,8 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
           if (type === 'flux.model_fallback' && event.to) {
             assistantMsg.model = `${event.to} (auto-fallback)`;
+            sessionFallbackModel = event.to;
+            sessionFallbackExpiry = Date.now() + 10 * 60 * 1000;
             emit('chat:change', conv.messages);
           } else if ((type === 'interaction.created' || type === 'interaction.start') && (event.interaction?.id || event.id)) {
             completedInteractionId = event.interaction?.id || event.id;

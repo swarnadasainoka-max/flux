@@ -1,9 +1,10 @@
 /**
  * POST /api/gemini
- * Streaming proxy to the official Google Gemini Interactions API with:
- * - Automatic v1 -> v1beta fallback on 404
- * - Automatic thinking_level fallback on 400
- * - Automatic smart 429 rate-limit failover across Free/Paid Gemini models so users never get stuck!
+ * Low-latency streaming proxy to the official Google Gemini Interactions API with:
+ * - In-memory 429 cooldown cache (instantly skips recently rate-limited models)
+ * - Fast per-attempt connect timeout (never hangs 45s+ on stalled fallbacks)
+ * - Automatic v1 -> v1beta fallback on 404 & thinking_level fallback on 400
+ * - Smart fast-model 429/503 failover chain
  */
 const ALLOWED_API_VERSIONS = new Set(['v1', 'v1beta']);
 const ALLOWED_MODELS = new Set([
@@ -17,15 +18,19 @@ const ALLOWED_MODELS = new Set([
   'gemma-4-26b-a4b-it'
 ]);
 
-const FALLBACK_CHAIN = [
-  'gemini-helium',
+// Fast, high-quota failover order (excludes slow deep-reasoning carbon from auto-fallback)
+const FAST_FALLBACK_CHAIN = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-4-neon',
-  'gemini-4-carbon',
   'gemma-4-31b-it'
 ];
+
+// Remember models that returned 429 for 5 minutes so subsequent turns respond instantly
+const rateLimitedUntil = new Map();
+const COOLDOWN_MS = 5 * 60 * 1000;
 
 async function readJsonBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -38,7 +43,7 @@ async function readJsonBody(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
-async function callUpstream(version, apiKey, payload) {
+async function callUpstream(version, apiKey, payload, timeoutMs = 20000) {
   const headers = {
     'Content-Type': 'application/json',
     'x-goog-api-key': apiKey
@@ -46,18 +51,39 @@ async function callUpstream(version, apiKey, payload) {
   if (payload.stream) {
     headers.Accept = 'text/event-stream';
   }
-  return fetch(`https://generativelanguage.googleapis.com/${version}/interactions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload)
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`https://generativelanguage.googleapis.com/${version}/interactions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function attemptModelCall(version, apiKey, payload) {
-  let upstream = await callUpstream(version, apiKey, payload);
+async function attemptModelCall(version, apiKey, payload, timeoutMs) {
+  let upstream;
+  try {
+    upstream = await callUpstream(version, apiKey, payload, timeoutMs);
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      upstream: null,
+      status: isTimeout ? 504 : 502,
+      errorText: isTimeout ? 'Upstream response timed out' : (err?.message || 'Network error')
+    };
+  }
 
   if (upstream.status === 404 && version === 'v1') {
-    upstream = await callUpstream('v1beta', apiKey, payload);
+    try {
+      upstream = await callUpstream('v1beta', apiKey, payload, timeoutMs);
+    } catch {
+      return { upstream: null, status: 504, errorText: 'v1beta fallback timed out' };
+    }
   }
 
   if (upstream.status === 400 && payload.generation_config?.thinking_level) {
@@ -71,7 +97,11 @@ async function attemptModelCall(version, apiKey, payload) {
       if (Object.keys(retryPayload.generation_config).length === 0) {
         delete retryPayload.generation_config;
       }
-      upstream = await callUpstream(version, apiKey, retryPayload);
+      try {
+        upstream = await callUpstream(version, apiKey, retryPayload, timeoutMs);
+      } catch {
+        return { upstream: null, status: 504, errorText: 'Retry without thinking_level timed out' };
+      }
     } else {
       return { upstream: null, status: 400, errorText: clonedError };
     }
@@ -135,9 +165,15 @@ export default async function handler(req, res) {
   if (typeof body.store === 'boolean') basePayload.store = body.store;
 
   const autoFallback = body.autoFallback !== false;
-  const candidates = autoFallback
-    ? [requestedModel, ...FALLBACK_CHAIN.filter((m) => m !== requestedModel)]
+  const now = Date.now();
+  const rawOrder = autoFallback
+    ? [requestedModel, ...FAST_FALLBACK_CHAIN.filter((m) => m !== requestedModel)]
     : [requestedModel];
+
+  // Put non-cooldown models first so we skip known 429'd models immediately (0ms wasted!)
+  const freshModels = rawOrder.filter((m) => (rateLimitedUntil.get(m) || 0) <= now);
+  const cooledModels = rawOrder.filter((m) => (rateLimitedUntil.get(m) || 0) > now);
+  const candidates = freshModels.length > 0 ? freshModels : cooledModels;
 
   try {
     let activeModel = requestedModel;
@@ -147,14 +183,12 @@ export default async function handler(req, res) {
 
     for (let i = 0; i < candidates.length; i++) {
       const candidate = candidates[i];
+      const switched = candidate !== requestedModel;
       const attemptPayload = { ...basePayload, model: candidate };
 
-      // When switching models after a 429/403, drop previous_interaction_id (model-scoped)
-      // and strip thinking_level for Gemma models if needed
-      if (i > 0) {
+      if (switched) {
         delete attemptPayload.previous_interaction_id;
         if (Array.isArray(attemptPayload.input)) {
-          // Cannot send raw function_result to a brand-new interaction without prior function_call
           const summaryLines = attemptPayload.input
             .map((item) => {
               if (item?.type === 'function_result') {
@@ -165,17 +199,24 @@ export default async function handler(req, res) {
             .join('\n\n');
           attemptPayload.input = `Continue completing the user's request based on the latest tool results:\n\n${summaryLines}`;
         }
-        if (candidate.startsWith('gemma-') && attemptPayload.generation_config) {
+        // Keep fallback responses snappy
+        if (attemptPayload.generation_config) {
           attemptPayload.generation_config = { ...attemptPayload.generation_config };
-          delete attemptPayload.generation_config.thinking_level;
-          delete attemptPayload.generation_config.thinking_summaries;
+          if (candidate.startsWith('gemma-')) {
+            delete attemptPayload.generation_config.thinking_level;
+            delete attemptPayload.generation_config.thinking_summaries;
+          } else if (attemptPayload.generation_config.thinking_level === 'high') {
+            attemptPayload.generation_config.thinking_level = 'low';
+          }
         }
       }
 
-      const attempt = await attemptModelCall(requestedVersion, apiKey, attemptPayload);
+      // Snappy 18s header timeout on primary, 14s on fallbacks
+      const attempt = await attemptModelCall(requestedVersion, apiKey, attemptPayload, i === 0 ? 18000 : 14000);
       if (attempt.upstream && attempt.upstream.ok) {
         upstream = attempt.upstream;
         activeModel = candidate;
+        rateLimitedUntil.delete(candidate);
         break;
       }
 
@@ -186,11 +227,15 @@ export default async function handler(req, res) {
           ? await attempt.upstream.text()
           : 'Upstream request failed';
 
-      // Only fail over automatically on 429 (quota/rate limit), 503 (overloaded), or 404/403 model-tier errors
+      if (lastStatus === 429) {
+        rateLimitedUntil.set(candidate, Date.now() + COOLDOWN_MS);
+      }
+
       const shouldRetryNext =
         lastStatus === 429 ||
         lastStatus === 503 ||
-        (i > 0 && (lastStatus === 404 || lastStatus === 403));
+        lastStatus === 504 ||
+        (switched && (lastStatus === 404 || lastStatus === 403));
 
       if (!shouldRetryNext) {
         break;

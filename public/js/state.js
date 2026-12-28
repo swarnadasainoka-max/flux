@@ -92,7 +92,7 @@ function loadSettings() {
     displayName: 'JETHA',
     apiKey: '',
     model: 'gemini-helium',
-    thinkingEffort: 'high',
+    thinkingEffort: 'low',
     apiVersion: 'v1',
     thinkingSummaries: true,
     envMode: 'Remote',
