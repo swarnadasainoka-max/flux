@@ -264,6 +264,9 @@ export function initChatUI({
           steps.className = 'tool-steps';
 
           for (const call of msg.toolCalls) {
+            const wrap = document.createElement('div');
+            wrap.className = 'tool-card-wrap';
+
             const card = document.createElement('div');
             card.className = 'tool-card';
 
@@ -276,7 +279,7 @@ export function initChatUI({
 
             const nameEl = document.createElement('span');
             nameEl.className = 'tool-name';
-            nameEl.textContent = call.name;
+            nameEl.textContent = call.namespace || call.name;
 
             left.appendChild(icon);
             left.appendChild(nameEl);
@@ -301,10 +304,41 @@ export function initChatUI({
 
             card.appendChild(left);
             card.appendChild(sum);
-            steps.appendChild(card);
+            wrap.appendChild(card);
+
+            if (call.args && Object.keys(call.args).length > 0) {
+              const details = document.createElement('details');
+              details.className = 'tool-args-details';
+              details.innerHTML = `<summary>Tool arguments</summary><pre class="tool-args-pre"></pre>`;
+              details.querySelector('.tool-args-pre').textContent = JSON.stringify(call.args, null, 2);
+              wrap.appendChild(details);
+            }
+
+            steps.appendChild(wrap);
           }
 
           box.appendChild(steps);
+        }
+
+        if (Array.isArray(msg.createdLinks) && msg.createdLinks.length > 0) {
+          for (const lnk of msg.createdLinks) {
+            const art = document.createElement('div');
+            art.className = 'artifact-card';
+            art.innerHTML = `
+              <div class="artifact-card-info">
+                <span class="artifact-card-title"></span>
+                <span class="artifact-card-sub"></span>
+              </div>
+              <div class="artifact-card-actions">
+                <a class="btn btn-primary btn-xs" target="_blank" rel="noopener noreferrer">Open Live ↗</a>
+              </div>
+            `;
+            art.querySelector('.artifact-card-title').textContent =
+              lnk.kind === 'github' ? `GitHub · ${lnk.title}` : `Vercel Live · ${lnk.title}`;
+            art.querySelector('.artifact-card-sub').textContent = lnk.url;
+            art.querySelector('a').href = lnk.url;
+            box.appendChild(art);
+          }
         }
 
         if (Array.isArray(msg.modifiedFiles) && msg.modifiedFiles.length > 0) {

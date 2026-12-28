@@ -1,5 +1,7 @@
 import {
+  addProjectLink,
   addRequestLog,
+  allowToolForever,
   deleteFile,
   emit,
   getActiveConversation,
@@ -10,21 +12,47 @@ import {
   upsertFile
 } from './state.js';
 
-const MAX_AGENT_STEPS = 10;
+const MAX_AGENT_STEPS = 12;
 
-const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding agent inside the Flux workspace (an Antigravity-inspired AI engineering studio).
-You have live workspace tools to inspect, create, update, patch, search, and delete files in the user's project, and every change immediately hot-reloads in the Live Preview drawer.
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding agent inside Flux AI (an Antigravity-inspired AI engineering studio).
+You have live workspace tools to inspect, create, update, patch, search, and delete files in the user's project (and automatically write them to disk when a local PC folder is linked), plus connected integration tools (Vercel deployment, GitHub repo/push, and user-connected external REST APIs/apps) when enabled in Plugins.
 
 Guidelines:
-- For coding, UI, or web app requests, inspect existing files with list_files or read_file when relevant, then apply clean, complete, production-ready changes using write_file or patch_file rather than only pasting code in chat.
-- For casual conversation, questions, explanations, or brainstorming, respond directly and concisely without unnecessary file edits.
-- Build modern, responsive, refined HTML/CSS/Vanilla JS apps with clean typography, crisp hierarchy, and smooth interactions. Keep stylesheet/script references relative (href="styles.css", src="app.js").
-- If the user writes in Sinhala or Singlish, reply warmly in matching Singlish/English while writing clean, idiomatic code.
-- Keep your final summary concise and clearly mention the files you created or updated.`;
+- For coding, UI, or web app requests, create clean, complete, production-ready HTML/CSS/Vanilla JS files directly using write_file or patch_file rather than only pasting snippets in chat.
+- For casual conversation, greetings, or questions, reply concisely without unnecessary tool calls.
+- When the user asks to deploy to Vercel, push to GitHub, or interact with a connected external app: use the corresponding tool if connected, or tell them to connect the plugin in Plugins (left sidebar) if not yet connected.
+- Keep stylesheet/script references relative (href="styles.css", src="app.js") so both Live Preview and Vercel deployments work seamlessly.
+- If the user writes in Sinhala or Singlish, reply warmly in matching Singlish/English while writing clean code.
+- Keep your final summary concise and list created/updated files or deployed URLs.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
 
-const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files using list_files, read_file, and search_files, but do NOT modify files yet. Present a clear, concise implementation plan and wait for the user's go-ahead.`;
+const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files using list_files, read_file, and search_files, but do NOT modify files or trigger external deployments yet. Present a clear implementation plan and wait for confirmation.`;
+
+const TOOL_NAMESPACES = {
+  list_files: 'workspace/list_files',
+  read_file: 'workspace/read_file',
+  write_file: 'workspace/write_file',
+  patch_file: 'workspace/patch_file',
+  delete_file: 'workspace/delete_file',
+  search_files: 'workspace/search_files',
+  deploy_to_vercel: 'vercel/deploy_to_vercel',
+  vercel_list_projects: 'vercel/list_projects',
+  github_create_repo: 'github/create_repo',
+  github_push_files: 'github/push_files',
+  github_list_repos: 'github/list_repos',
+  call_connected_app: 'connector/call_connected_app'
+};
+
+const APPROVAL_REQUIRED_TOOLS = new Set([
+  'write_file',
+  'patch_file',
+  'delete_file',
+  'deploy_to_vercel',
+  'github_create_repo',
+  'github_push_files',
+  'call_connected_app'
+]);
 
 function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
   if (envMode === 'Chat') {
@@ -68,7 +96,7 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     {
       type: 'function',
       name: 'write_file',
-      description: 'Create a new file or completely overwrite an existing file in the workspace.',
+      description: 'Create a new file or completely overwrite an existing file in the workspace (and connected local PC folder if linked).',
       parameters: {
         type: 'object',
         properties: {
@@ -106,14 +134,114 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     }
   ];
 
-  const tools = execMode === 'Plan' ? [...readOnlyTools] : [...readOnlyTools, ...writeTools];
+  const integrationTools = [];
+  if (state.integrations.vercel?.connected) {
+    integrationTools.push(
+      {
+        type: 'function',
+        name: 'deploy_to_vercel',
+        description: 'Deploy all files in the active Flux workspace directly to the user\'s connected Vercel account and return the live HTTPS URL.',
+        parameters: {
+          type: 'object',
+          properties: {
+            project_name: {
+              type: 'string',
+              description: 'Lowercase URL-safe Vercel project name (e.g. my-calculator-app)'
+            }
+          },
+          required: ['project_name']
+        }
+      },
+      {
+        type: 'function',
+        name: 'vercel_list_projects',
+        description: 'List existing projects in the user\'s connected Vercel account.',
+        parameters: { type: 'object', properties: {} }
+      }
+    );
+  }
+
+  if (state.integrations.github?.connected) {
+    integrationTools.push(
+      {
+        type: 'function',
+        name: 'github_create_repo',
+        description: 'Create a new GitHub repository under the user\'s connected GitHub account.',
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Repository name (e.g. flux-calculator)' },
+            description: { type: 'string', description: 'Short repository description' },
+            private: { type: 'boolean', description: 'True for private repo, false for public' }
+          },
+          required: ['name']
+        }
+      },
+      {
+        type: 'function',
+        name: 'github_push_files',
+        description: 'Push all files from the active Flux workspace into a GitHub repository.',
+        parameters: {
+          type: 'object',
+          properties: {
+            repo: { type: 'string', description: 'Repository name or owner/repo' },
+            branch: { type: 'string', description: 'Target branch (default main)' },
+            commit_message: { type: 'string', description: 'Git commit message' }
+          },
+          required: ['repo']
+        }
+      },
+      {
+        type: 'function',
+        name: 'github_list_repos',
+        description: 'List recent repositories in the user\'s connected GitHub account.',
+        parameters: { type: 'object', properties: {} }
+      }
+    );
+  }
+
+  if (state.integrations.customConnectors?.length > 0) {
+    const names = state.integrations.customConnectors.map((c) => c.name).join(', ');
+    integrationTools.push({
+      type: 'function',
+      name: 'call_connected_app',
+      description: `Make an authenticated HTTP request to one of the user's connected external apps/APIs (${names}).`,
+      parameters: {
+        type: 'object',
+        properties: {
+          connector_name: { type: 'string', description: `Exact name of connected app (${names})` },
+          method: { type: 'string', description: 'HTTP method: GET, POST, PUT, PATCH, DELETE' },
+          path: { type: 'string', description: 'Relative path appended to the connector base URL (e.g. /items or empty string for webhooks)' },
+          body: { type: 'object', description: 'Optional JSON request body for POST/PUT/PATCH' }
+        },
+        required: ['connector_name', 'method']
+      }
+    });
+  }
+
+  const tools =
+    execMode === 'Plan'
+      ? [...readOnlyTools]
+      : [...readOnlyTools, ...writeTools, ...integrationTools];
+
   if (includeGoogleSearch) {
     tools.push({ type: 'google_search' });
   }
   return tools;
 }
 
-function executeWorkspaceTool(name, args = {}) {
+async function callIntegrationsApi(provider, action, token, params = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Integration-Token'] = token;
+  const res = await fetch('/api/integrations', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ provider, action, params })
+  });
+  return res.json();
+}
+
+async function executeTool(name, args = {}) {
   const proj = getActiveProject();
 
   if (name === 'list_files') {
@@ -127,9 +255,7 @@ function executeWorkspaceTool(name, args = {}) {
 
   if (name === 'read_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) {
-      return { ok: false, error: `File not found: ${clean}` };
-    }
+    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     return { ok: true, path: clean, content: proj.files[clean] };
   }
 
@@ -143,9 +269,7 @@ function executeWorkspaceTool(name, args = {}) {
 
   if (name === 'patch_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) {
-      return { ok: false, error: `File not found: ${clean}` };
-    }
+    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     const existing = proj.files[clean];
     const target = String(args.target ?? '');
     const replacement = String(args.replacement ?? '');
@@ -178,7 +302,116 @@ function executeWorkspaceTool(name, args = {}) {
     return { ok: true, query: args.query, matches: matches.slice(0, 40) };
   }
 
+  // Vercel Integration Tools
+  if (name === 'deploy_to_vercel') {
+    const { token, teamId } = state.integrations.vercel || {};
+    const res = await callIntegrationsApi('vercel', 'deploy', token, {
+      projectName: args.project_name || proj.name,
+      teamId,
+      files: proj.files
+    });
+    if (res.ok && res.url) {
+      addProjectLink({ title: `${res.projectName || proj.name} — Live App`, url: res.url, kind: 'vercel' });
+    }
+    return res;
+  }
+
+  if (name === 'vercel_list_projects') {
+    const { token, teamId } = state.integrations.vercel || {};
+    return callIntegrationsApi('vercel', 'list_projects', token, { teamId });
+  }
+
+  // GitHub Integration Tools
+  if (name === 'github_create_repo') {
+    const { token } = state.integrations.github || {};
+    const res = await callIntegrationsApi('github', 'create_repo', token, args);
+    if (res.ok && res.url) {
+      addProjectLink({ title: res.full_name || args.name, url: res.url, kind: 'github' });
+    }
+    return res;
+  }
+
+  if (name === 'github_push_files') {
+    const { token } = state.integrations.github || {};
+    const res = await callIntegrationsApi('github', 'push_files', token, {
+      repo: args.repo || proj.name,
+      branch: args.branch || 'main',
+      message: args.commit_message || 'feat: push workspace files from Flux AI',
+      files: proj.files
+    });
+    if (res.ok && res.url) {
+      addProjectLink({ title: res.repo || args.repo, url: res.url, kind: 'github' });
+    }
+    return res;
+  }
+
+  if (name === 'github_list_repos') {
+    const { token } = state.integrations.github || {};
+    return callIntegrationsApi('github', 'list_repos', token, {});
+  }
+
+  // Custom External App Connector Tool
+  if (name === 'call_connected_app') {
+    const targetName = String(args.connector_name || '').toLowerCase();
+    const conn = (state.integrations.customConnectors || []).find(
+      (c) => c.name.toLowerCase() === targetName
+    );
+    if (!conn) {
+      return { ok: false, error: `Connected app "${args.connector_name}" not found in Plugins.` };
+    }
+    const suffix = args.path ? `/${String(args.path).replace(/^\/+/, '')}` : '';
+    const fullUrl = `${conn.baseUrl}${suffix}`;
+    return callIntegrationsApi('custom_http', 'request', '', {
+      url: fullUrl,
+      method: args.method || 'GET',
+      body: args.body,
+      authHeaderName: conn.authHeaderName,
+      authHeaderValue: conn.authHeaderValue
+    });
+  }
+
   return { ok: false, error: `Unknown tool: ${name}` };
+}
+
+let approvalResolver = null;
+
+export function resolveToolApproval(decision) {
+  const pending = state.pendingApproval;
+  state.pendingApproval = null;
+  emit('approval:change', null);
+
+  if (pending) {
+    if (decision === 'session') {
+      state.sessionAllowedTools.add(pending.toolKey);
+    } else if (decision === 'always') {
+      allowToolForever(pending.toolKey);
+    }
+  }
+
+  if (approvalResolver) {
+    const fn = approvalResolver;
+    approvalResolver = null;
+    fn(decision);
+  }
+}
+
+function requestApprovalIfNeeded(toolName, args, execMode) {
+  if (execMode !== 'Request Review') return Promise.resolve('once');
+  if (!APPROVAL_REQUIRED_TOOLS.has(toolName)) return Promise.resolve('once');
+
+  const toolKey = TOOL_NAMESPACES[toolName] || toolName;
+  if (
+    state.sessionAllowedTools.has(toolKey) ||
+    state.integrations.alwaysAllowedTools.includes(toolKey)
+  ) {
+    return Promise.resolve('once');
+  }
+
+  return new Promise((resolve) => {
+    approvalResolver = resolve;
+    state.pendingApproval = { toolName, toolKey, args };
+    emit('approval:change', state.pendingApproval);
+  });
 }
 
 async function streamInteraction({ payload, signal, onEvent }) {
@@ -240,6 +473,9 @@ async function streamInteraction({ payload, signal, onEvent }) {
 let activeAbortController = null;
 
 export function stopAgentRun() {
+  if (approvalResolver) {
+    resolveToolApproval('deny');
+  }
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -292,6 +528,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     text: '',
     toolCalls: [],
     modifiedFiles: [],
+    createdLinks: [],
     usage: null,
     error: null,
     streaming: true,
@@ -318,18 +555,26 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
   const maxSteps = Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
   const requestStartedAt = Date.now();
 
+  const connectedList = [];
+  if (state.integrations.vercel?.connected) connectedList.push(`Vercel (${state.integrations.vercel.username})`);
+  if (state.integrations.github?.connected) connectedList.push(`GitHub (@${state.integrations.github.username})`);
+  for (const c of state.integrations.customConnectors || []) {
+    connectedList.push(`CustomApp:${c.name}`);
+  }
+
   let contextualInput = prompt;
   if (envMode !== 'Chat') {
     const fileKeys = Object.keys(proj.files);
     const fileListSummary = fileKeys.length > 0 ? fileKeys.join(', ') : '(empty workspace — no files yet)';
-    const folderNote = proj.localFolderName ? ` | Local PC Folder: "${proj.localFolderName}" (files written here save directly to user disk)` : '';
+    const folderNote = proj.localFolderName ? ` | Local PC Folder: "${proj.localFolderName}"` : '';
+    const pluginNote = connectedList.length > 0 ? ` | Connected Apps: ${connectedList.join(', ')}` : '';
     let attachedSnippet = '';
     for (const f of mentionedFiles) {
       if (f in proj.files) {
         attachedSnippet += `\n\n--- Mentioned file: ${f} ---\n${proj.files[f].slice(0, 6000)}`;
       }
     }
-    contextualInput = `[Project: "${proj.name}"${folderNote} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
+    contextualInput = `[Project: "${proj.name}"${folderNote}${pluginNote} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
   }
 
   let currentInput = contextualInput;
@@ -407,8 +652,10 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
               const callObj = {
                 id: step.id || `call_${Date.now()}_${event.index}`,
                 name: step.name || 'tool',
+                namespace: TOOL_NAMESPACES[step.name] || step.name || 'tool',
                 argsStr: '',
                 initialArgs: step.arguments && Object.keys(step.arguments).length > 0 ? step.arguments : null,
+                args: null,
                 target: '',
                 status: 'running',
                 summary: 'Running...'
@@ -420,6 +667,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
               const searchObj = {
                 id: step.id || `search_${event.index}`,
                 name: 'google_search',
+                namespace: 'google/search',
                 target: 'Searching web...',
                 status: 'running',
                 summary: ''
@@ -469,7 +717,6 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
             if (inter?.status) completedStatus = inter.status;
             if (inter?.usage) totalTokensAccum = inter.usage;
 
-            // Fallback: if model output text arrived only in completed interaction payload
             if (!turnTextReceived) {
               let fallbackText = '';
               if (typeof inter?.output_text === 'string' && inter.output_text) {
@@ -520,24 +767,63 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
           }
         }
 
-        call.target = parsedArgs.path || parsedArgs.query || '';
-        const result = executeWorkspaceTool(call.name, parsedArgs);
-        call.status = result.ok ? 'done' : 'error';
-        call.summary = result.ok
-          ? call.name === 'write_file'
-            ? `${result.lines} lines`
-            : call.name === 'list_files'
-              ? `${result.files.length} files`
-              : call.name === 'search_files'
-                ? `${result.matches.length} hits`
-                : 'Done'
-          : 'Failed';
+        // Save sanitized display args (truncate giant file bodies for compact JSON preview)
+        call.args = Object.fromEntries(
+          Object.entries(parsedArgs || {}).map(([k, v]) => [
+            k,
+            typeof v === 'string' && v.length > 240 ? `${v.slice(0, 240)}... (${v.length} chars)` : v
+          ])
+        );
+        call.target =
+          parsedArgs.path ||
+          parsedArgs.project_name ||
+          parsedArgs.repo ||
+          parsedArgs.name ||
+          parsedArgs.connector_name ||
+          parsedArgs.query ||
+          '';
 
-        if (['write_file', 'patch_file', 'delete_file'].includes(call.name) && result.ok) {
-          mutatedTurn = true;
-          anyFileModified = true;
-          if (call.target && !assistantMsg.modifiedFiles.includes(call.target)) {
-            assistantMsg.modifiedFiles.push(call.target);
+        // Ask approval if in Request Review mode
+        call.summary = 'Waiting for approval...';
+        emit('chat:change', conv.messages);
+        const decision = await requestApprovalIfNeeded(call.name, call.args, execMode);
+
+        let result;
+        if (decision === 'deny') {
+          call.status = 'error';
+          call.summary = 'Skipped by user';
+          result = { ok: false, skipped: true, error: 'User declined to execute this tool.' };
+        } else {
+          call.summary = 'Running...';
+          emit('chat:change', conv.messages);
+          result = await executeTool(call.name, parsedArgs);
+          call.status = result.ok ? 'done' : 'error';
+          call.summary = result.ok
+            ? call.name === 'write_file'
+              ? `${result.lines} lines`
+              : call.name === 'list_files'
+                ? `${result.files.length} files`
+                : call.name === 'deploy_to_vercel'
+                  ? 'Deployed live'
+                  : call.name === 'github_push_files'
+                    ? `${result.pushedFiles} files pushed`
+                    : 'Done'
+            : 'Failed';
+
+          if (['write_file', 'patch_file', 'delete_file'].includes(call.name) && result.ok) {
+            mutatedTurn = true;
+            anyFileModified = true;
+            if (call.target && !assistantMsg.modifiedFiles.includes(call.target)) {
+              assistantMsg.modifiedFiles.push(call.target);
+            }
+          }
+
+          if (result.ok && result.url) {
+            assistantMsg.createdLinks.push({
+              title: result.projectName || result.repo || result.full_name || result.url,
+              url: result.url,
+              kind: call.name.startsWith('github') ? 'github' : 'vercel'
+            });
           }
         }
 
@@ -591,9 +877,6 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
   }
 }
 
-/**
- * Interactive local demo triggered via `/demo` command.
- */
 export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview } = {}) {
   if (state.isGenerating) return;
   const proj = getActiveProject();
@@ -620,6 +903,7 @@ export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview
     text: '',
     toolCalls: [],
     modifiedFiles: [],
+    createdLinks: [],
     usage: null,
     error: null,
     streaming: true,
@@ -633,7 +917,7 @@ export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assistantMsg.thought = 'Designing a minimalist Focus Timer with circular SVG ring, 25m / 5m / 15m presets, Spacebar shortcut, and completed session counter...';
   emit('chat:change', conv.messages);
-  await wait(420);
+  await wait(400);
 
   const demoFiles = {
     'index.html': `<!DOCTYPE html>
@@ -751,10 +1035,18 @@ render();
   };
 
   for (const [path, content] of Object.entries(demoFiles)) {
-    const call = { id: `demo_${path}`, name: 'write_file', target: path, status: 'running', summary: 'Writing...' };
+    const call = {
+      id: `demo_${path}`,
+      name: 'write_file',
+      namespace: 'workspace/write_file',
+      args: { path, content: `${content.slice(0, 140)}...` },
+      target: path,
+      status: 'running',
+      summary: 'Writing...'
+    };
     assistantMsg.toolCalls.push(call);
     emit('chat:change', conv.messages);
-    await wait(280);
+    await wait(240);
     upsertFile(path, content, { select: path === 'index.html', source: 'agent' });
     call.status = 'done';
     call.summary = `${content.split('\n').length} lines`;
@@ -763,7 +1055,7 @@ render();
     emit('chat:change', conv.messages);
   }
 
-  assistantMsg.text = 'Built the **Flux Focus Timer** across `index.html`, `styles.css`, and `app.js`. Use the card above or the top-right workspace button to inspect the live preview and source code.';
+  assistantMsg.text = 'Built the **Flux Focus Timer** across `index.html`, `styles.css`, and `app.js`. Connect **Vercel** or **GitHub** in **Plugins** to deploy or push it directly from chat.';
   assistantMsg.streaming = false;
   conv.updatedAt = Date.now();
   proj.updatedAt = Date.now();

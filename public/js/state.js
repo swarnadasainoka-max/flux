@@ -6,6 +6,8 @@ const STORAGE_SETTINGS_KEY = 'flux_settings_v2';
 const STORAGE_ACTIVE_KEY = 'flux_active_v2';
 const STORAGE_AUTOMATIONS_KEY = 'flux_automations_v2';
 const STORAGE_LOGS_KEY = 'flux_request_logs_v2';
+const STORAGE_INTEGRATIONS_KEY = 'flux_integrations_v2';
+const STORAGE_LINKS_KEY = 'flux_links_v2';
 
 const listeners = new Map();
 
@@ -173,6 +175,39 @@ function loadAutomations() {
   return DEFAULT_AUTOMATIONS;
 }
 
+function loadIntegrations() {
+  const defaults = {
+    vercel: { connected: false, token: '', teamId: '', username: '' },
+    github: { connected: false, token: '', username: '' },
+    customConnectors: [],
+    alwaysAllowedTools: []
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_INTEGRATIONS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      vercel: { ...defaults.vercel, ...(parsed.vercel || {}) },
+      github: { ...defaults.github, ...(parsed.github || {}) },
+      customConnectors: Array.isArray(parsed.customConnectors) ? parsed.customConnectors : [],
+      alwaysAllowedTools: Array.isArray(parsed.alwaysAllowedTools) ? parsed.alwaysAllowedTools : []
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function loadLinks() {
+  try {
+    const raw = localStorage.getItem(STORAGE_LINKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const state = {
   projects: loadProjects(),
   activeProjectId: null,
@@ -180,6 +215,10 @@ export const state = {
   settings: loadSettings(),
   automations: loadAutomations(),
   requestLogs: loadRequestLogs(),
+  integrations: loadIntegrations(),
+  links: loadLinks(),
+  sessionAllowedTools: new Set(),
+  pendingApproval: null,
   hasServerKey: false,
   isGenerating: false,
   drawerOpen: false,
@@ -189,6 +228,47 @@ export const state = {
   navHistory: [],
   navIndex: -1
 };
+
+export function saveIntegrations() {
+  try {
+    localStorage.setItem(STORAGE_INTEGRATIONS_KEY, JSON.stringify(state.integrations));
+  } catch {
+    // Ignore
+  }
+  emit('integrations:change', state.integrations);
+}
+
+export function addProjectLink({ title, url, kind = 'web' }) {
+  if (!url) return;
+  const cleanUrl = String(url).trim();
+  const exists = state.links.find((l) => l.url === cleanUrl);
+  if (exists) {
+    exists.title = title || exists.title;
+    exists.updatedAt = Date.now();
+  } else {
+    state.links.unshift({
+      id: `lnk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      title: title || cleanUrl.replace(/^https?:\/\//, ''),
+      url: cleanUrl,
+      kind,
+      updatedAt: Date.now()
+    });
+  }
+  if (state.links.length > 30) state.links = state.links.slice(0, 30);
+  try {
+    localStorage.setItem(STORAGE_LINKS_KEY, JSON.stringify(state.links));
+  } catch {
+    // Ignore
+  }
+  emit('links:change', state.links);
+}
+
+export function allowToolForever(toolKey) {
+  if (!state.integrations.alwaysAllowedTools.includes(toolKey)) {
+    state.integrations.alwaysAllowedTools.push(toolKey);
+    saveIntegrations();
+  }
+}
 
 export function addRequestLog(entry) {
   state.requestLogs.unshift({

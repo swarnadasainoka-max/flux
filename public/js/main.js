@@ -1,8 +1,9 @@
 import { initAdminPanel } from './admin.js';
-import { runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
+import { resolveToolApproval, runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
+import { initPluginsHub } from './plugins-ui.js';
 import { bundleWorkspaceHtml, initPreview } from './preview.js';
 import {
   addCustomAutomation,
@@ -10,6 +11,7 @@ import {
   clearActiveWorkspaceFiles,
   createNewProject,
   deleteConversation,
+  emit,
   formatRelativeTime,
   getActiveConversation,
   getActiveProject,
@@ -207,6 +209,7 @@ function initDrawerControls() {
     resizer.classList.toggle('hidden', !state.drawerOpen);
     toggleBtn.classList.toggle('active', state.drawerOpen);
     if (state.drawerOpen) updateDot.classList.add('hidden');
+    emit('drawer:change', state.drawerOpen);
   }
 
   function setDrawerTab(tab) {
@@ -716,63 +719,139 @@ function bootstrap() {
     showToast('Saved custom automation', 'success');
   });
 
-  // Plugins Modal
-  function renderPlugins() {
-    const list = document.getElementById('pluginsList');
-    const plugins = [
-      {
-        title: 'Google Gemini Interactions API',
-        desc: hasConfiguredGeminiKey()
-          ? 'Connected — Streaming reasoning & autonomous file tools active.'
-          : 'Configure API key in Settings to activate.',
-        actionLabel: 'Configure',
-        onClick: () => { closeModal('pluginsModal'); openSettingsModal(); }
-      },
-      {
-        title: 'Live Google Search Grounding',
-        desc: 'Grounds coding answers and API docs with real-time web search.',
-        actionLabel: state.settings.searchGrounding ? 'Enabled' : 'Enable',
-        onClick: () => {
-          saveSettings({ searchGrounding: !state.settings.searchGrounding });
-          renderPlugins();
-        }
-      },
-      {
-        title: 'Sandboxed Live Web Preview',
-        desc: 'Bundles HTML/CSS/JS files in real time with console error capture.',
-        actionLabel: 'Open Preview',
-        onClick: () => { closeModal('pluginsModal'); drawerCtrl.openWorkspaceTab('preview'); }
-      },
-      {
-        title: 'Project ZIP & HTML Exporter',
-        desc: 'Package your Flux project as a portable .zip or standalone .html file.',
-        actionLabel: 'Export ZIP',
-        onClick: () => { closeModal('pluginsModal'); exportZipNow(); }
+  // Connected Apps & Plugins Hub
+  const pluginsHub = initPluginsHub({
+    showToast,
+    onOpenSettings: openSettingsModal,
+    onOpenPreview: () => drawerCtrl.openWorkspaceTab('preview'),
+    onExportZip: exportZipNow
+  });
+
+  document.getElementById('btnOpenPlugins').addEventListener('click', () => {
+    pluginsHub.render();
+    openModal('pluginsModal');
+  });
+
+  // Right Overview & Links Rail (Antigravity-style)
+  const overviewRail = document.getElementById('overviewRail');
+  const overviewFilesCount = document.getElementById('overviewFilesCount');
+  const overviewConnectedList = document.getElementById('overviewConnectedList');
+  const overviewLinksList = document.getElementById('overviewLinksList');
+  const overviewLinksBadge = document.getElementById('overviewLinksBadge');
+
+  function renderOverviewRail() {
+    const proj = getActiveProject();
+    const conv = getActiveConversation();
+    const hasMessages = (conv?.messages?.length || 0) > 0;
+    const showRail = hasMessages && !state.drawerOpen;
+    overviewRail.classList.toggle('hidden', !showRail);
+
+    overviewFilesCount.textContent = String(Object.keys(proj.files || {}).length);
+
+    // Connected Apps list
+    overviewConnectedList.innerHTML = '';
+    const connectedItems = [];
+    if (state.integrations.vercel?.connected) {
+      connectedItems.push({ label: `▲ Vercel · ${state.integrations.vercel.username}` });
+    }
+    if (state.integrations.github?.connected) {
+      connectedItems.push({ label: `🐙 GitHub · @${state.integrations.github.username}` });
+    }
+    for (const c of state.integrations.customConnectors || []) {
+      connectedItems.push({ label: `🔌 ${c.name}` });
+    }
+    if (connectedItems.length === 0) {
+      overviewConnectedList.innerHTML = '<div class="overview-empty">Click Plugins to connect Vercel, GitHub &amp; apps</div>';
+    } else {
+      for (const item of connectedItems) {
+        const div = document.createElement('div');
+        div.className = 'overview-link-item';
+        div.innerHTML = '<span class="overview-link-text"></span>';
+        div.querySelector('.overview-link-text').textContent = item.label;
+        overviewConnectedList.appendChild(div);
       }
-    ];
-    list.innerHTML = '';
-    for (const pl of plugins) {
-      const card = document.createElement('div');
-      card.className = 'feature-card';
-      card.innerHTML = `
-        <div class="feature-card-info">
-          <span class="feature-card-title"></span>
-          <span class="feature-card-desc"></span>
-        </div>
-        <button type="button" class="btn btn-secondary btn-xs"></button>
-      `;
-      card.querySelector('.feature-card-title').textContent = pl.title;
-      card.querySelector('.feature-card-desc').textContent = pl.desc;
-      card.querySelector('button').textContent = pl.actionLabel;
-      card.querySelector('button').addEventListener('click', pl.onClick);
-      list.appendChild(card);
+    }
+
+    // Links list
+    const links = state.links || [];
+    overviewLinksBadge.textContent = String(links.length);
+    overviewLinksList.innerHTML = '';
+    if (links.length === 0) {
+      overviewLinksList.innerHTML = '<div class="overview-empty">Deployed URLs &amp; repos appear here</div>';
+    } else {
+      for (const lnk of links.slice(0, 8)) {
+        const a = document.createElement('a');
+        a.className = 'overview-link-item';
+        a.href = lnk.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        const icon = lnk.kind === 'github' ? '🐙' : '🌐';
+        a.innerHTML = `<span>${icon}</span><span class="overview-link-text"></span>`;
+        a.querySelector('.overview-link-text').textContent = lnk.title;
+        overviewLinksList.appendChild(a);
+      }
     }
   }
 
-  document.getElementById('btnOpenPlugins').addEventListener('click', () => {
-    renderPlugins();
+  document.getElementById('btnOverviewReview').addEventListener('click', () => drawerCtrl.openWorkspaceTab('preview'));
+  document.getElementById('btnOverviewFiles').addEventListener('click', () => drawerCtrl.openWorkspaceTab('code'));
+  document.getElementById('btnOverviewTerminal').addEventListener('click', () => {
+    drawerCtrl.openWorkspaceTab('preview');
+    document.getElementById('consoleDrawer').classList.remove('collapsed');
+  });
+  document.getElementById('btnOverviewPlugins').addEventListener('click', () => {
+    pluginsHub.render();
     openModal('pluginsModal');
   });
+
+  on('chat:change', renderOverviewRail);
+  on('files:change', renderOverviewRail);
+  on('conversation:change', renderOverviewRail);
+  on('project:change', renderOverviewRail);
+  on('integrations:change', renderOverviewRail);
+  on('links:change', renderOverviewRail);
+  on('drawer:change', renderOverviewRail);
+
+  // Interactive Tool Approval Card (Request Review Mode)
+  const approvalCard = document.getElementById('toolApprovalCard');
+  const approvalToolId = document.getElementById('approvalToolId');
+  const approvalArgsPreview = document.getElementById('approvalArgsPreview');
+  const approvalBtns = Array.from(document.querySelectorAll('.approval-option'));
+  let selectedApprovalChoice = 'once';
+
+  function setApprovalChoice(choice) {
+    selectedApprovalChoice = choice;
+    approvalBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-approval') === choice));
+  }
+
+  approvalBtns.forEach((btn) => {
+    btn.addEventListener('click', () => setApprovalChoice(btn.getAttribute('data-approval')));
+  });
+
+  document.getElementById('btnApprovalSubmit').addEventListener('click', () => {
+    resolveToolApproval(selectedApprovalChoice);
+  });
+  document.getElementById('btnApprovalSkip').addEventListener('click', () => {
+    resolveToolApproval('deny');
+  });
+
+  on('approval:change', (pending) => {
+    if (!pending) {
+      approvalCard.classList.add('hidden');
+      return;
+    }
+    setApprovalChoice('once');
+    approvalToolId.textContent = pending.toolKey || pending.toolName;
+    if (pending.args && Object.keys(pending.args).length > 0) {
+      approvalArgsPreview.textContent = JSON.stringify(pending.args, null, 2);
+      approvalArgsPreview.classList.remove('hidden');
+    } else {
+      approvalArgsPreview.classList.add('hidden');
+    }
+    approvalCard.classList.remove('hidden');
+  });
+
+  renderOverviewRail();
 
   // Quick Search Modal (Cmd+K)
   const searchInput = document.getElementById('quickSearchInput');

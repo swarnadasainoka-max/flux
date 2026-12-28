@@ -150,8 +150,40 @@
 
           <!-- Antigravity-Style Floating Composer Dock -->
           <div class="composer-dock-wrap">
+            <!-- Interactive Tool Approval Card (Shown in Request Review mode) -->
+            <div id="toolApprovalCard" class="approval-card hidden" role="dialog" aria-label="Allow tool execution">
+              <div class="approval-header">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>
+                <span>Allow using this tool?</span>
+              </div>
+              <div id="approvalToolId" class="approval-tool-pill">workspace/write_file</div>
+              <pre id="approvalArgsPreview" class="approval-args-preview hidden"></pre>
+              <div class="approval-options" role="radiogroup">
+                <button type="button" class="approval-option active" data-approval="once">
+                  <span class="approval-num">1</span>
+                  <span>Yes, allow this time</span>
+                </button>
+                <button type="button" class="approval-option" data-approval="session">
+                  <span class="approval-num">2</span>
+                  <span>Yes, and always allow in this conversation</span>
+                </button>
+                <button type="button" class="approval-option" data-approval="always">
+                  <span class="approval-num">3</span>
+                  <span>Yes, and always allow</span>
+                </button>
+                <button type="button" class="approval-option" data-approval="deny">
+                  <span class="approval-num">4</span>
+                  <span>No (tell the agent what to do instead)</span>
+                </button>
+              </div>
+              <div class="approval-footer">
+                <button type="button" id="btnApprovalSkip" class="btn btn-ghost btn-xs">Skip</button>
+                <button type="button" id="btnApprovalSubmit" class="btn approval-submit-btn btn-xs">Submit ↵</button>
+              </div>
+            </div>
+
             <div class="composer-shell">
-              <!-- Context Meta Bar (Remote / Project / Branch) -->
+              <!-- Context Meta Bar (Remote / Project / Folder / Branch) -->
               <div class="composer-context-bar">
                 <div class="menu-anchor">
                   <button type="button" id="btnEnvPicker" class="context-meta-btn">
@@ -266,13 +298,13 @@
                       <div id="execModeDropdown" class="popover-menu up right wide hidden">
                         <div class="popover-heading">Execution Policy</div>
                         <button type="button" class="popover-item" data-exec="Turbo">
-                          <span>Turbo</span><small>Auto-edit files &amp; open preview</small>
+                          <span>Turbo</span><small>Auto-run tools &amp; live preview</small>
                         </button>
-                        <button type="button" class="popover-item" data-exec="Balanced">
-                          <span>Balanced</span><small>Edit files silently in workspace</small>
+                        <button type="button" class="popover-item" data-exec="Request Review">
+                          <span>Request Review</span><small>Ask approval before tools run</small>
                         </button>
                         <button type="button" class="popover-item" data-exec="Plan">
-                          <span>Plan Only</span><small>Explain approach before edits</small>
+                          <span>Plan Only</span><small>Plan approach before editing</small>
                         </button>
                         <div class="popover-sep"></div>
                         <label class="popover-toggle-row">
@@ -299,6 +331,47 @@
             </div>
           </div>
         </section>
+
+        <!-- Antigravity-Style Right Overview & Links Rail (Shown during active chats when Workspace Drawer is closed) -->
+        <aside id="overviewRail" class="overview-rail hidden" aria-label="Workspace overview and links">
+          <div class="overview-card">
+            <div class="overview-section-head">Overview</div>
+            <button type="button" class="overview-row" id="btnOverviewReview">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3.5"/></svg>
+              <span>Review</span>
+              <span id="overviewPreviewBadge" class="overview-count">Preview</span>
+            </button>
+            <button type="button" class="overview-row" id="btnOverviewFiles">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h5.2L12.5 5.8v7.7H4V2.5Z"/><path d="M9 2.5V6h3.5"/></svg>
+              <span>Files</span>
+              <span id="overviewFilesCount" class="overview-count">0</span>
+            </button>
+            <button type="button" class="overview-row" id="btnOverviewTerminal">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M5 6.5 7 8 5 9.5M8.5 9.5h2.5"/></svg>
+              <span>Terminal</span>
+            </button>
+            <button type="button" class="overview-row" id="btnOverviewPlugins">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9.2v4.1M9.2 11.25h4.1"/></svg>
+              <span>Plugins</span>
+              <span id="overviewPluginsCount" class="overview-count">›</span>
+            </button>
+
+            <div class="overview-divider"></div>
+
+            <div class="overview-section-head">
+              <span>Connected Apps</span>
+            </div>
+            <div id="overviewConnectedList" class="overview-links-list"></div>
+
+            <div class="overview-divider"></div>
+
+            <div class="overview-section-head">
+              <span>Links</span>
+              <span id="overviewLinksBadge" class="overview-count">0</span>
+            </div>
+            <div id="overviewLinksList" class="overview-links-list"></div>
+          </div>
+        </aside>
 
         <!-- Resizer between Chat & Right Workspace Drawer -->
         <div id="drawerResizer" class="drawer-resizer hidden" role="separator" aria-orientation="vertical"></div>
