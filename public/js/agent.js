@@ -4,6 +4,7 @@ import {
   allowToolForever,
   deleteFile,
   emit,
+  ensureActiveProject,
   getActiveConversation,
   getActiveProject,
   hasConfiguredGeminiKey,
@@ -496,7 +497,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     return;
   }
 
-  const proj = getActiveProject();
+  const proj = ensureActiveProject(makeConversationTitle(prompt));
   const conv = getActiveConversation();
 
   if (conv.messages.length === 0) {
@@ -879,7 +880,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
 export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview } = {}) {
   if (state.isGenerating) return;
-  const proj = getActiveProject();
+  const proj = ensureActiveProject('Focus Timer');
   const conv = getActiveConversation();
 
   if (conv.messages.length === 0) {

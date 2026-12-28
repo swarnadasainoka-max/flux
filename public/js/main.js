@@ -11,6 +11,7 @@ import {
   clearActiveWorkspaceFiles,
   createNewProject,
   deleteConversation,
+  deleteProject,
   emit,
   formatRelativeTime,
   getActiveConversation,
@@ -101,13 +102,13 @@ function updateComposerMeta() {
     folderBtn.classList.toggle('connected', isLiveLinked);
     folderLabel.textContent = isLiveLinked
       ? `${folderInfo.name} (Synced)`
-      : proj.localFolderName
+      : proj?.localFolderName
         ? `Re-link ${proj.localFolderName}`
         : 'Select Folder';
   }
   document.getElementById('envModeLabel').textContent = state.settings.envMode || 'Remote';
-  document.getElementById('composerProjectLabel').textContent = proj.name;
-  document.getElementById('composerBranchLabel').textContent = proj.branch || 'main';
+  document.getElementById('composerProjectLabel').textContent = proj ? proj.name : 'No Project';
+  document.getElementById('composerBranchLabel').textContent = proj?.branch || 'main';
   document.getElementById('modelPickerName').textContent =
     MODEL_LABELS[state.settings.model] || state.settings.model;
   document.getElementById('modelPickerEffort').textContent =
@@ -130,6 +131,18 @@ function renderProjectsSidebar() {
   const tree = document.getElementById('projectsTree');
   tree.innerHTML = '';
 
+  if (state.projects.length === 0) {
+    const emptyBtn = document.createElement('button');
+    emptyBtn.type = 'button';
+    emptyBtn.className = 'nav-row';
+    emptyBtn.style.color = 'var(--text-muted)';
+    emptyBtn.style.fontSize = '12px';
+    emptyBtn.innerHTML = '<span>+ Create your first project</span>';
+    emptyBtn.addEventListener('click', () => document.getElementById('btnNewProject').click());
+    tree.appendChild(emptyBtn);
+    return;
+  }
+
   for (const proj of state.projects) {
     const group = document.createElement('div');
     group.className = 'project-group';
@@ -146,13 +159,20 @@ function renderProjectsSidebar() {
         ${iconSvg}
         <span class="project-row-name"></span>
       </div>
-      <button type="button" class="project-row-add" title="New conversation in ${proj.name}">+</button>
+      <div style="display:flex;align-items:center;gap:2px;">
+        <button type="button" class="project-row-add" data-add-conv title="New conversation">+</button>
+        <button type="button" class="project-row-add" data-del-proj title="Delete project">×</button>
+      </div>
     `;
     row.querySelector('.project-row-name').textContent = proj.name;
     row.addEventListener('click', () => setActiveProject(proj.id));
-    row.querySelector('.project-row-add').addEventListener('click', (e) => {
+    row.querySelector('[data-add-conv]').addEventListener('click', (e) => {
       e.stopPropagation();
       startNewConversation(proj.id);
+    });
+    row.querySelector('[data-del-proj]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteProject(proj.id);
     });
     group.appendChild(row);
 
@@ -328,6 +348,10 @@ function bootstrap() {
 
   const exportZipNow = () => {
     const proj = getActiveProject();
+    if (!proj || Object.keys(proj.files || {}).length === 0) {
+      showToast('No files in workspace to export yet.', 'error');
+      return;
+    }
     triggerDownload(buildZipBlob(proj.files), `${slugifyFilename(proj.name, 'flux-project')}.zip`);
     showToast('Downloaded project .zip archive', 'success');
   };
@@ -548,6 +572,10 @@ function bootstrap() {
   document.getElementById('btnExportHtml').addEventListener('click', () => {
     closeAllPopovers();
     const proj = getActiveProject();
+    if (!proj || Object.keys(proj.files || {}).length === 0) {
+      showToast('No files in workspace to export yet.', 'error');
+      return;
+    }
     const html = bundleWorkspaceHtml(proj.files, { includeBridge: false });
     triggerDownload(new Blob([html], { type: 'text/html; charset=utf-8' }), `${slugifyFilename(proj.name, 'flux')}.html`);
     showToast('Exported standalone .html bundle', 'success');
@@ -555,12 +583,20 @@ function bootstrap() {
   document.getElementById('btnExportJson').addEventListener('click', () => {
     closeAllPopovers();
     const proj = getActiveProject();
+    if (!proj) {
+      showToast('Create a project first before exporting.', 'error');
+      return;
+    }
     triggerDownload(new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' }), `${slugifyFilename(proj.name, 'flux')}-backup.json`);
     showToast('Exported project JSON backup', 'success');
   });
   document.getElementById('btnMenuRenameProject').addEventListener('click', () => {
     closeAllPopovers();
     const proj = getActiveProject();
+    if (!proj) {
+      showToast('Create a project first.', 'error');
+      return;
+    }
     const next = prompt('Rename project:', proj.name);
     if (next && next.trim()) {
       renameActiveProject(next);
@@ -746,7 +782,7 @@ function bootstrap() {
     const showRail = hasMessages && !state.drawerOpen;
     overviewRail.classList.toggle('hidden', !showRail);
 
-    overviewFilesCount.textContent = String(Object.keys(proj.files || {}).length);
+    overviewFilesCount.textContent = String(Object.keys(proj?.files || {}).length);
 
     // Connected Apps list
     overviewConnectedList.innerHTML = '';
@@ -863,6 +899,13 @@ function bootstrap() {
     const rows = [];
 
     for (const p of state.projects) {
+      if (!q || p.name.toLowerCase().includes(q)) {
+        rows.push({
+          label: p.name,
+          desc: `Project · ${Object.keys(p.files || {}).length} files`,
+          action: () => setActiveProject(p.id)
+        });
+      }
       for (const c of p.conversations) {
         if (c.messages.length === 0) continue;
         if (!q || c.title.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) {
@@ -873,8 +916,8 @@ function bootstrap() {
           });
         }
       }
-      for (const f of Object.keys(p.files)) {
-        if (!q || f.toLowerCase().includes(q)) {
+      for (const f of Object.keys(p.files || {})) {
+        if (!q || f.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) {
           rows.push({
             label: f,
             desc: `File · ${p.name}`,

@@ -168,10 +168,10 @@ export function initPreview({ onAskFixError }) {
   function refreshNow() {
     const proj = getActiveProject();
     clearConsole();
-    const html = bundleWorkspaceHtml(proj.files, { includeBridge: true });
+    const html = bundleWorkspaceHtml(proj?.files || {}, { includeBridge: true });
     iframe.srcdoc = html;
-    const slug = proj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
-    previewUrlText.textContent = proj.localFolderName
+    const slug = (proj?.name || 'empty').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
+    previewUrlText.textContent = proj?.localFolderName
       ? `disk://${proj.localFolderName}/index.html`
       : `flux://${slug}/index.html`;
   }
@@ -198,7 +198,7 @@ export function initPreview({ onAskFixError }) {
 
   btnOpenExternal.addEventListener('click', () => {
     const proj = getActiveProject();
-    const html = bundleWorkspaceHtml(proj.files, { includeBridge: false });
+    const html = bundleWorkspaceHtml(proj?.files || {}, { includeBridge: false });
     const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener,noreferrer');

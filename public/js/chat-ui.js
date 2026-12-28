@@ -191,7 +191,7 @@ export function initChatUI({
     if (mentionMatch) {
       const q = mentionMatch[1].toLowerCase();
       const proj = getActiveProject();
-      activeSuggestions = Object.keys(proj.files)
+      activeSuggestions = Object.keys(proj?.files || {})
         .filter((f) => f.toLowerCase().includes(q))
         .map((f) => ({
           type: 'mention',
@@ -290,7 +290,7 @@ export function initChatUI({
               targetBtn.className = 'tool-target';
               targetBtn.textContent = call.target;
               targetBtn.addEventListener('click', () => {
-                if (call.target in proj.files) {
+                if (proj && call.target in proj.files) {
                   setActiveFile(call.target);
                   onOpenWorkspaceTab('code');
                 }

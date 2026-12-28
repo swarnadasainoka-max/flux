@@ -141,7 +141,8 @@ export function initEditor({ onContentChanged, showToast }) {
 
   function renderFileTree() {
     const proj = getActiveProject();
-    const fileNames = Object.keys(proj.files).sort((a, b) => {
+    const files = proj?.files || {};
+    const fileNames = Object.keys(files).sort((a, b) => {
       if (a === 'index.html') return -1;
       if (b === 'index.html') return 1;
       return a.localeCompare(b);
@@ -167,20 +168,18 @@ export function initEditor({ onContentChanged, showToast }) {
       const actions = document.createElement('div');
       actions.className = 'file-item-actions';
 
-      if (fileNames.length > 1) {
-        const delBtn = document.createElement('button');
-        delBtn.className = 'file-action-btn';
-        delBtn.title = `Delete ${filename}`;
-        delBtn.textContent = '×';
-        delBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (confirm(`Delete "${filename}" from this workspace?`)) {
-            deleteFile(filename);
-            onContentChanged();
-          }
-        });
-        actions.appendChild(delBtn);
-      }
+      const delBtn = document.createElement('button');
+      delBtn.className = 'file-action-btn';
+      delBtn.title = `Delete ${filename}`;
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (confirm(`Delete "${filename}" from this workspace?`)) {
+          deleteFile(filename);
+          onContentChanged();
+        }
+      });
+      actions.appendChild(delBtn);
 
       item.appendChild(left);
       item.appendChild(actions);
@@ -192,6 +191,7 @@ export function initEditor({ onContentChanged, showToast }) {
   function renderTabs() {
     const proj = getActiveProject();
     editorTabs.innerHTML = '';
+    if (!proj) return;
     for (const filename of proj.openTabs) {
       if (!(filename in proj.files)) continue;
       const meta = getFileMeta(filename);
@@ -227,8 +227,9 @@ export function initEditor({ onContentChanged, showToast }) {
 
   function loadActiveFileIntoEditor() {
     const proj = getActiveProject();
-    const filename = proj.activeFile || Object.keys(proj.files)[0] || '';
-    const content = filename ? proj.files[filename] ?? '' : '';
+    const files = proj?.files || {};
+    const filename = proj?.activeFile || Object.keys(files)[0] || '';
+    const content = filename ? files[filename] ?? '' : '';
     const meta = getFileMeta(filename);
 
     if (codeEditor.value !== content) {
@@ -250,7 +251,7 @@ export function initEditor({ onContentChanged, showToast }) {
 
   codeEditor.addEventListener('input', () => {
     const proj = getActiveProject();
-    if (!proj.activeFile) return;
+    if (!proj || !proj.activeFile) return;
     const val = codeEditor.value;
     statusSaved.textContent = 'Editing...';
     renderHighlightAndLines(val, proj.activeFile);
@@ -282,7 +283,7 @@ export function initEditor({ onContentChanged, showToast }) {
     const clean = name.trim().replace(/^\/+/, '');
     if (!clean) return;
     const proj = getActiveProject();
-    if (clean in proj.files) {
+    if (proj && clean in proj.files) {
       setActiveFile(clean);
       return;
     }
