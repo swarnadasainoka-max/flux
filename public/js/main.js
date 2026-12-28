@@ -793,8 +793,6 @@ function bootstrap() {
   document.getElementById('btnQuickSearch').addEventListener('click', openQuickSearch);
   searchInput.addEventListener('input', () => renderQuickSearch(searchInput.value));
 
-  document.getElementById('btnOpenAdmin').addEventListener('click', () => adminCtrl.openAdminModal());
-
   // Modal close handlers & global click/keyboard shortcuts
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));

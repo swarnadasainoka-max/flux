@@ -10,7 +10,6 @@ const SLASH_COMMANDS = [
   { cmd: '/preview', desc: 'Open Live Preview panel' },
   { cmd: '/code', desc: 'Open Code Editor panel' },
   { cmd: '/split', desc: 'Open Split Code + Preview panel' },
-  { cmd: '/admin', desc: 'Open Flux AI Admin Panel & API Check' },
   { cmd: '/new', desc: 'Start a fresh conversation' },
   { cmd: '/demo', desc: 'Run interactive Focus Timer build demo' },
   { cmd: '/export', desc: 'Download project as .zip archive' },
