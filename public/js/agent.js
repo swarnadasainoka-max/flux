@@ -976,7 +976,8 @@ function getEffectiveModel() {
 }
 
 export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpenPreview } = {}) {
-  const prompt = String(userPrompt || '').trim();
+  const attachedImages = [...(state.attachedImages || [])];
+  const prompt = String(userPrompt || '').trim() || (attachedImages.length > 0 ? 'Analyze this image and help me with it.' : '');
   if (!prompt || state.isGenerating) return;
 
   if (!hasConfiguredGeminiKey()) {
@@ -998,6 +999,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   const mentionedFiles = [...state.attachedFiles];
   state.attachedFiles = [];
+  state.attachedImages = [];
   emit('attachments:change');
 
   const userMsg = {
@@ -1005,6 +1007,11 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     role: 'user',
     text: prompt,
     attachments: mentionedFiles,
+    images: attachedImages.map((img) => ({
+      name: img.name,
+      mimeType: img.mimeType,
+      dataUrl: img.dataUrl
+    })),
     createdAt: Date.now()
   };
 
@@ -1043,7 +1050,9 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   const envMode = state.settings.envMode || 'Remote';
   const execMode = state.settings.execMode || 'Turbo';
-  const quickChat = envMode === 'Chat' || (mentionedFiles.length === 0 && isQuickChatPrompt(prompt));
+  const quickChat =
+    attachedImages.length === 0 &&
+    (envMode === 'Chat' || (mentionedFiles.length === 0 && isQuickChatPrompt(prompt)));
   const defaultInstruction =
     quickChat
       ? SYSTEM_INSTRUCTION_CHAT
@@ -1082,7 +1091,17 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     contextualInput = `[Project: "${proj.name}"${folderNote}${pluginNote} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
   }
 
-  let currentInput = contextualInput;
+  let currentInput =
+    attachedImages.length > 0
+      ? [
+          { type: 'text', text: contextualInput },
+          ...attachedImages.map((img) => ({
+            type: 'image',
+            mime_type: img.mimeType || 'image/png',
+            data: img.data
+          }))
+        ]
+      : contextualInput;
   let currentInteractionId = conv.previousInteractionId || undefined;
   let totalTokensAccum = null;
   let anyFileModified = false;

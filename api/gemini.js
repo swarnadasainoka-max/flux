@@ -188,7 +188,10 @@ export default async function handler(req, res) {
 
       if (switched) {
         delete attemptPayload.previous_interaction_id;
-        if (Array.isArray(attemptPayload.input)) {
+        if (
+          Array.isArray(attemptPayload.input) &&
+          attemptPayload.input.some((item) => item?.type === 'function_result')
+        ) {
           const summaryLines = attemptPayload.input
             .map((item) => {
               if (item?.type === 'function_result') {

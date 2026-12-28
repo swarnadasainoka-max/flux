@@ -235,6 +235,7 @@ export const state = {
   drawerOpen: false,
   drawerTab: 'preview',
   attachedFiles: [],
+  attachedImages: [],
   consoleLogs: [],
   navHistory: [],
   navIndex: -1

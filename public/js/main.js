@@ -582,10 +582,16 @@ function bootstrap() {
     saveSettings({ searchGrounding: e.target.checked });
   });
 
-  // Attach local file right from composer '+'
+  // Attach local code file or image from composer '+'
   document.getElementById('composerFileUpload').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
-    for (const file of files) {
+    const imgFiles = files.filter((f) => f.type && f.type.startsWith('image/'));
+    const codeFiles = files.filter((f) => !f.type || !f.type.startsWith('image/'));
+
+    if (imgFiles.length > 0) {
+      await chatCtrl.attachImageFiles(imgFiles);
+    }
+    for (const file of codeFiles) {
       const text = await file.text();
       upsertFile(file.name, text, { select: false });
       if (!state.attachedFiles.includes(file.name)) {
@@ -593,11 +599,21 @@ function bootstrap() {
       }
     }
     e.target.value = '';
-    if (files.length > 0) {
+    if (codeFiles.length > 0) {
       chatCtrl.renderAttachedChips();
       editorCtrl.renderAll();
       previewCtrl.scheduleRefresh(150);
-      showToast(`Attached ${files.length} file${files.length > 1 ? 's' : ''} to workspace`, 'success');
+      showToast(`Attached ${codeFiles.length} file${codeFiles.length > 1 ? 's' : ''} to workspace`, 'success');
+    }
+  });
+
+  // Dedicated Upload Image button in composer
+  document.getElementById('composerImageUpload')?.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length > 0) {
+      await chatCtrl.attachImageFiles(files);
+      chatCtrl.focusInput();
     }
   });
 

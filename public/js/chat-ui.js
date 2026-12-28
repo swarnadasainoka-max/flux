@@ -108,13 +108,104 @@ export function initChatUI({
       : 'Welcome back. Where should we pick up?';
   }
 
+  function readImageFileCompressed(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image'));
+      reader.onload = () => {
+        const rawUrl = String(reader.result || '');
+        const img = new Image();
+        img.onerror = () => {
+          const comma = rawUrl.indexOf(',');
+          resolve({
+            id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name || 'pasted-image.png',
+            mimeType: file.type || 'image/png',
+            data: comma >= 0 ? rawUrl.slice(comma + 1) : '',
+            dataUrl: rawUrl
+          });
+        };
+        img.onload = () => {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = maxDim / Math.max(width, height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const outUrl = canvas.toDataURL(outMime, 0.88);
+          const comma = outUrl.indexOf(',');
+          resolve({
+            id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name || `image-${Date.now().toString().slice(-4)}.png`,
+            mimeType: outMime,
+            data: comma >= 0 ? outUrl.slice(comma + 1) : '',
+            dataUrl: outUrl
+          });
+        };
+        img.src = rawUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function attachImageFiles(fileList) {
+    const imgs = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (imgs.length === 0) return 0;
+    let added = 0;
+    for (const file of imgs) {
+      if (state.attachedImages.length >= 6) {
+        showToast('Maximum 6 images per message.', 'error');
+        break;
+      }
+      try {
+        const processed = await readImageFileCompressed(file);
+        if (processed.data) {
+          state.attachedImages.push(processed);
+          added += 1;
+        }
+      } catch {
+        showToast(`Failed to attach image "${file.name || 'image'}"`, 'error');
+      }
+    }
+    if (added > 0) {
+      renderAttachedChips();
+      updateComposerState();
+      showToast(`Attached ${added} ${added === 1 ? 'image' : 'images'}`, 'success');
+    }
+    return added;
+  }
+
   function renderAttachedChips() {
     attachedRow.innerHTML = '';
-    if (state.attachedFiles.length === 0) {
+    const hasFiles = state.attachedFiles.length > 0;
+    const hasImages = state.attachedImages.length > 0;
+    if (!hasFiles && !hasImages) {
       attachedRow.classList.add('hidden');
       return;
     }
     attachedRow.classList.remove('hidden');
+
+    for (const imgObj of state.attachedImages) {
+      const chip = document.createElement('div');
+      chip.className = 'attached-image-chip';
+      chip.innerHTML = `<img class="attached-image-thumb" alt="Attached image" /><span class="attached-image-name"></span><button type="button" class="attached-image-remove" aria-label="Remove image">×</button>`;
+      chip.querySelector('img').src = imgObj.dataUrl;
+      chip.querySelector('.attached-image-name').textContent = imgObj.name || 'image';
+      chip.querySelector('button').addEventListener('click', () => {
+        state.attachedImages = state.attachedImages.filter((i) => i.id !== imgObj.id);
+        renderAttachedChips();
+        updateComposerState();
+      });
+      attachedRow.appendChild(chip);
+    }
+
     for (const filename of state.attachedFiles) {
       const chip = document.createElement('span');
       chip.className = 'attached-chip';
@@ -243,10 +334,26 @@ export function initChatUI({
       if (msg.role === 'user') {
         const bubble = document.createElement('div');
         bubble.className = 'msg-user';
+        if (Array.isArray(msg.images) && msg.images.length > 0) {
+          const imgRow = document.createElement('div');
+          imgRow.className = 'msg-user-images';
+          for (const im of msg.images) {
+            const imgEl = document.createElement('img');
+            imgEl.className = 'msg-user-img';
+            imgEl.src = im.dataUrl;
+            imgEl.alt = im.name || 'Uploaded image';
+            imgEl.title = 'Click to view full image';
+            imgEl.addEventListener('click', () => window.open(im.dataUrl, '_blank', 'noopener,noreferrer'));
+            imgRow.appendChild(imgEl);
+          }
+          bubble.appendChild(imgRow);
+        }
         const prefix = Array.isArray(msg.attachments) && msg.attachments.length > 0
           ? `${msg.attachments.map((f) => `@${f}`).join(' ')}\n`
           : '';
-        bubble.textContent = `${prefix}${msg.text}`;
+        const txt = document.createElement('div');
+        txt.textContent = `${prefix}${msg.text}`;
+        bubble.appendChild(txt);
         item.appendChild(bubble);
       } else {
         const box = document.createElement('div');
@@ -518,10 +625,10 @@ export function initChatUI({
 
   function updateComposerState() {
     const busy = state.isGenerating;
-    const hasText = chatInput.value.trim().length > 0;
+    const hasContent = chatInput.value.trim().length > 0 || state.attachedImages.length > 0;
     btnSendPrompt.classList.toggle('hidden', busy);
     btnStopAgent.classList.toggle('hidden', !busy);
-    btnSendPrompt.classList.toggle('ready', hasText && !busy);
+    btnSendPrompt.classList.toggle('ready', hasContent && !busy);
   }
 
   function autoResize() {
@@ -533,6 +640,51 @@ export function initChatUI({
   chatInput.addEventListener('input', () => {
     autoResize();
     updateAutocomplete();
+  });
+
+  // Copy-Paste (Ctrl+V) images directly into chat composer
+  const handlePasteImages = async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgFiles = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imgFiles.push(f);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      await attachImageFiles(imgFiles);
+      chatInput.focus();
+    }
+  };
+  chatInput.addEventListener('paste', handlePasteImages);
+  document.addEventListener('paste', (e) => {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (document.activeElement === chatInput) return;
+    if (tag === 'input' || tag === 'textarea') return;
+    handlePasteImages(e);
+  });
+
+  // Drag & Drop images directly onto the composer card
+  chatForm.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      chatForm.classList.add('drag-over');
+    }
+  });
+  chatForm.addEventListener('dragleave', () => {
+    chatForm.classList.remove('drag-over');
+  });
+  chatForm.addEventListener('drop', async (e) => {
+    chatForm.classList.remove('drag-over');
+    const files = Array.from(e.dataTransfer?.files || []);
+    const imgFiles = files.filter((f) => f.type && f.type.startsWith('image/'));
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      await attachImageFiles(imgFiles);
+      chatInput.focus();
+    }
   });
 
   chatInput.addEventListener('keydown', (e) => {
@@ -569,15 +721,16 @@ export function initChatUI({
   chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const val = chatInput.value.trim();
-    if (!val || state.isGenerating) return;
+    const hasImages = state.attachedImages.length > 0;
+    if ((!val && !hasImages) || state.isGenerating) return;
     hideSuggestions();
     chatInput.value = '';
     autoResize();
 
-    if (val.startsWith('/') && !val.includes(' ')) {
+    if (val && val.startsWith('/') && !val.includes(' ')) {
       if (onSlashCommand(val.toLowerCase())) return;
     }
-    onSubmitPrompt(val);
+    onSubmitPrompt(val || 'Analyze this image and help me with it.');
   });
 
   // Voice Input (Web Speech API)
@@ -619,6 +772,7 @@ export function initChatUI({
   return {
     renderMessages,
     renderAttachedChips,
+    attachImageFiles,
     updateComposerState,
     updateWelcomeHeadline,
     focusInput: () => chatInput.focus()

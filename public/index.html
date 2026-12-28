@@ -239,15 +239,19 @@
                   id="chatInput"
                   class="composer-textarea"
                   rows="1"
-                  placeholder="Ask anything, @ to mention, / for actions"
+                  placeholder="Ask anything, paste/drop images (Ctrl+V), @ to mention, / for actions"
                   aria-label="Message Flux"
                 ></textarea>
 
                 <div class="composer-toolbar">
                   <div class="composer-toolbar-left">
-                    <label class="composer-tool-btn" title="Attach or import local file into workspace" aria-label="Attach file">
+                    <label class="composer-tool-btn" title="Attach code file or image" aria-label="Attach file">
                       <input type="file" id="composerFileUpload" class="sr-only" multiple />
                       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                    </label>
+                    <label class="composer-tool-btn" title="Upload image (or paste with Ctrl+V)" aria-label="Upload image">
+                      <input type="file" id="composerImageUpload" class="sr-only" accept="image/*" multiple />
+                      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="10.4" rx="1.8"/><circle cx="5.6" cy="6.2" r="1.1"/><path d="m14 10.6-3.2-3.2a1 1 0 0 0-1.4 0L4.2 12.6"/></svg>
                     </label>
 
                     <div class="menu-anchor">
