@@ -6,6 +6,7 @@ import statusHandler from './api/status.js';
 import geminiHandler from './api/gemini.js';
 import healthHandler from './api/health.js';
 import integrationsHandler from './api/integrations.js';
+import mediaHandler from './api/media.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -61,6 +62,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/integrations') {
       return await integrationsHandler(req, res);
+    }
+    if (pathname === '/api/media') {
+      return await mediaHandler(req, res);
     }
 
     const safePath = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');

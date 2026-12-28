@@ -3051,6 +3051,86 @@ a:hover {
 .ext-sh { background: #22c55e; }
 .ext-java { background: #ef4444; }
 
+/* ==========================================================================
+   Inline Generated Media Gallery (Images, Logos, Video, Voice, Music)
+   ========================================================================== */
+
+.media-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.media-card {
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.media-preview-stage {
+  background: var(--bg-code);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  max-height: 420px;
+}
+
+.media-preview-stage img,
+.media-preview-stage video {
+  max-width: 100%;
+  max-height: 396px;
+  border-radius: 8px;
+  display: block;
+  object-fit: contain;
+}
+
+.media-preview-stage audio {
+  width: 100%;
+}
+
+.media-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--border-faint);
+  font-size: 12px;
+}
+
+.media-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.media-card-title {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-card-sub {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.media-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 1060px) {
   .overview-rail { display: none; }
 }

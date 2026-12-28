@@ -251,6 +251,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && (req.url === '/' || req.url === '/status')) {
+    const pairUrl = `https://flux-ai-ide.vercel.app/?pc_pair=${encodeURIComponent(TOKEN)}`;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><title>FLUX AI — Local PC Bridge</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#eef0f4;font-family:system-ui,sans-serif;padding:20px}.card{max-width:480px;background:#121316;border:1px solid #262932;border-radius:16px;padding:26px}.btn{display:block;text-align:center;padding:11px 16px;border-radius:10px;background:#eef0f4;color:#07080a;font-weight:600;text-decoration:none;margin-top:16px}</style></head>
+<body><div class="card"><h2 style="margin-top:0">∞ FLUX AI PC Bridge ONLINE</h2><p style="color:#9ba3b4">Connected host: <strong>${os.hostname()}</strong> (${PLATFORM})<br>Workspace: <code>${DEFAULT_CWD}</code></p><a class="btn" href="${pairUrl}">Open FLUX AI &amp; Auto-Connect →</a><p style="font-size:12px;color:#94a3b4;margin-top:14px">Using Brave? Turn Brave Shields OFF for <code>flux-ai-ide.vercel.app</code> so localhost pairing works.</p></div></body></html>`);
+    return;
+  }
+
   const auth = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   if (auth !== TOKEN) {
     return sendJson(res, 401, { ok: false, error: 'Invalid Flux PC Pairing Token.' });

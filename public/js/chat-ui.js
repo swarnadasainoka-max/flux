@@ -7,7 +7,12 @@ import {
 } from './state.js';
 
 const SLASH_COMMANDS = [
-  { cmd: '/pc', desc: 'Connect Local PC Bridge (shell, packages & games)' },
+  { cmd: '/image', desc: 'Generate an AI image, poster, or illustration' },
+  { cmd: '/logo', desc: 'Design a crisp brand logo (AI image + editable SVG)' },
+  { cmd: '/video', desc: 'Generate an AI video clip with audio (Omni Flash)' },
+  { cmd: '/voice', desc: 'Generate AI speech / voiceover (Gemini TTS)' },
+  { cmd: '/music', desc: 'Compose an AI music track or jingle (Lyria)' },
+  { cmd: '/pc', desc: 'Connect Local PC Bridge (FluxPCBridge.exe)' },
   { cmd: '/terminal', desc: 'Open Local PC Terminal tab' },
   { cmd: '/folder', desc: 'Select a real folder on your PC to build inside' },
   { cmd: '/preview', desc: 'Open Live Preview panel' },
@@ -365,6 +370,88 @@ export function initChatUI({
             art.querySelector('a').href = lnk.url;
             box.appendChild(art);
           }
+        }
+
+        if (Array.isArray(msg.generatedMedia) && msg.generatedMedia.length > 0) {
+          const gallery = document.createElement('div');
+          gallery.className = 'media-gallery';
+
+          for (const item of msg.generatedMedia) {
+            const card = document.createElement('div');
+            card.className = 'media-card';
+
+            const stage = document.createElement('div');
+            stage.className = 'media-preview-stage';
+
+            if (item.kind === 'video') {
+              const vid = document.createElement('video');
+              vid.src = item.dataUrl;
+              vid.controls = true;
+              vid.playsInline = true;
+              vid.loop = true;
+              stage.appendChild(vid);
+            } else if (item.kind === 'audio') {
+              const aud = document.createElement('audio');
+              aud.src = item.dataUrl;
+              aud.controls = true;
+              stage.appendChild(aud);
+            } else {
+              const img = document.createElement('img');
+              img.src = item.dataUrl;
+              img.alt = item.title || 'Generated visual';
+              stage.appendChild(img);
+            }
+
+            const bar = document.createElement('div');
+            bar.className = 'media-card-bar';
+
+            const meta = document.createElement('div');
+            meta.className = 'media-card-meta';
+            meta.innerHTML = `<span class="media-card-title"></span><span class="media-card-sub"></span>`;
+            meta.querySelector('.media-card-title').textContent = item.title || 'Generated Media';
+            meta.querySelector('.media-card-sub').textContent = `${item.modelUsed || 'Gemini Media'} · ${item.mimeType || ''}`;
+
+            const actions = document.createElement('div');
+            actions.className = 'media-card-actions';
+
+            const dlLink = document.createElement('a');
+            dlLink.className = 'btn btn-primary btn-xs';
+            dlLink.href = item.dataUrl;
+            dlLink.download = item.filename || 'flux-media';
+            dlLink.textContent = item.mimeType === 'image/svg+xml' ? 'Download SVG' : 'Download';
+            actions.appendChild(dlLink);
+
+            if (item.mimeType === 'image/svg+xml') {
+              const pngBtn = document.createElement('button');
+              pngBtn.type = 'button';
+              pngBtn.className = 'btn btn-secondary btn-xs';
+              pngBtn.textContent = 'Export PNG';
+              pngBtn.addEventListener('click', () => {
+                const img = new Image();
+                img.onload = () => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = 1024;
+                  canvas.height = 1024;
+                  const ctx = canvas.getContext('2d');
+                  ctx.drawImage(img, 0, 0, 1024, 1024);
+                  const a = document.createElement('a');
+                  a.href = canvas.toDataURL('image/png');
+                  a.download = (item.filename || 'logo').replace(/\.svg$/i, '') + '.png';
+                  a.click();
+                };
+                img.src = item.dataUrl;
+              });
+              actions.appendChild(pngBtn);
+            }
+
+            bar.appendChild(meta);
+            bar.appendChild(actions);
+            card.appendChild(stage);
+            card.appendChild(bar);
+            gallery.appendChild(card);
+          }
+
+          box.appendChild(gallery);
         }
 
         if (Array.isArray(msg.modifiedFiles) && msg.modifiedFiles.length > 0) {

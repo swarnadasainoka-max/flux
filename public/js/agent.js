@@ -27,19 +27,22 @@ import {
 
 const MAX_AGENT_STEPS = 14;
 
-const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding & desktop agent inside FLUX AI (an Antigravity-class engineering studio).
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding, creative media & desktop agent inside FLUX AI (an Antigravity-class engineering studio).
 You support ANY programming language (Python, Node.js, TypeScript, React, Next.js, Go, Rust, Java, C/C++, C#, PHP, Ruby, SQL, HTML/CSS/JS, PowerShell, Bash, etc.).
 
 Capabilities:
-- Workspace tools: update_plan (live task checklist shown to the user), list_files, read_file, write_file, patch_file, delete_file, search_files.
+- Workspace tools: update_plan (live task checklist), list_files, read_file, write_file, patch_file, delete_file, search_files.
+- Creative Media Studio tools: generate_image (AI images, posters, UI art, illustrations), generate_logo (brand logos — generates AI image AND/OR crisp editable vector SVG logo), generate_video (AI video clips with sound via Gemini Omni Flash), generate_audio (expressive TTS voiceovers), and generate_music (AI music & jingles via Lyria).
 - When the user's Local PC Bridge (FluxPCBridge.exe) is connected, you ALSO have full real OS tools: pc_install_package (install ANY language runtime/software via winget/choco OR packages via pip/npm/cargo/go/dotnet/composer/gem), pc_run_command (run/compile/test any language via cmd or PowerShell), pc_list_dir, pc_read_file, pc_write_file, pc_open_app, pc_screenshot (see the real screen via vision), pc_mouse (click/move/scroll), and pc_keyboard (press/type/hold keys like WASD/Arrows/Space to operate apps or play games autonomously!).
 - When Vercel, GitHub, or Custom App connectors are connected in Plugins, you can deploy live to Vercel, push to GitHub, or call connected REST APIs.
 
 Guidelines:
-- For multi-step builds, runtime/package installs, PC automation, or playing a game, ALWAYS call update_plan first with 3-6 concise steps (marking the active step "in_progress" and updating completed steps to "done").
-- If a requested language runtime (e.g. Python, Node.js, Go, Rust, JDK, Git) is missing from the PC's detected tools list, you can install it directly using pc_install_package with manager="winget" (e.g. Python.Python.3.12, OpenJS.NodeJS.LTS, GoLang.Go, Rustlang.Rustup, Git.Git)!
+- Efficiency & Rate Limits: ALWAYS batch multiple write_file calls in parallel in the SAME turn (e.g., write index.html, styles.css, and app.js together in one turn alongside update_plan) so builds finish fast and preserve API quota!
+- For multi-step builds, runtime/package installs, PC automation, or playing a game, call update_plan with 3-5 concise steps (marking active step "in_progress" and finished steps "done").
+- When the user asks for a logo: call generate_logo with a vivid prompt AND include a crisp studio-grade vector svg_code fallback so the user ALWAYS receives an instant sharp logo even on Free Tier!
+- When the user asks for an image, poster, video, voiceover, or music: call generate_image, generate_video, generate_audio, or generate_music immediately.
+- If a requested language runtime (Python, Node.js, Go, Rust, JDK, Git) is missing from the PC's detected tools list, install it using pc_install_package with manager="winget".
 - For casual greetings or simple questions, answer directly without unnecessary tool calls.
-- When asked to play a game or control the PC: if Local PC Bridge is connected, use pc_screenshot -> analyze screen -> pc_mouse / pc_keyboard (including holdMs for smooth game movement) in a loop; if not connected yet, tell the user to click "Connect PC" in the bottom-left sidebar and run FluxPCBridge.exe once.
 - If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic code.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
@@ -54,6 +57,11 @@ const TOOL_NAMESPACES = {
   patch_file: 'workspace/patch_file',
   delete_file: 'workspace/delete_file',
   search_files: 'workspace/search_files',
+  generate_image: 'media/generate_image',
+  generate_logo: 'media/generate_logo',
+  generate_video: 'media/generate_video',
+  generate_audio: 'media/generate_audio',
+  generate_music: 'media/generate_music',
   pc_install_package: 'pc/install_package',
   pc_run_command: 'pc/run_command',
   pc_list_dir: 'pc/list_dir',
@@ -396,15 +404,109 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     });
   }
 
+  const creativeMediaTools = [
+    {
+      type: 'function',
+      name: 'generate_image',
+      description: 'Generate an AI image, illustration, poster, thumbnail, or UI artwork using Gemini image generation and display it inline in chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Detailed visual description of the image to generate' },
+          aspect_ratio: { type: 'string', enum: ['1:1', '16:9', '9:16', '4:3', '3:4'], description: 'Aspect ratio (default 16:9)' },
+          title: { type: 'string', description: 'Short display title for the generated image' }
+        },
+        required: ['prompt']
+      }
+    },
+    {
+      type: 'function',
+      name: 'generate_logo',
+      description: 'Design a crisp brand logo. Generates an AI rendered logo image and/or saves a sharp editable vector SVG logo directly into the workspace and displays it inline with Download SVG & PNG buttons.',
+      parameters: {
+        type: 'object',
+        properties: {
+          brand_name: { type: 'string', description: 'Brand or product name' },
+          prompt: { type: 'string', description: 'Detailed visual design description (colors, symbol, typography, style)' },
+          svg_code: { type: 'string', description: 'Optional complete clean <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">...</svg> vector logo markup so the user always gets an instant crisp vector SVG even on Free Tier!' }
+        },
+        required: ['brand_name', 'prompt']
+      }
+    },
+    {
+      type: 'function',
+      name: 'generate_video',
+      description: 'Generate an AI video clip with synchronized audio using Gemini Omni 1.2 Flash and display the playable video player inline in chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Cinematic video scene description including motion, lighting, camera angle, and audio mood' },
+          title: { type: 'string', description: 'Short display title for the video' }
+        },
+        required: ['prompt']
+      }
+    },
+    {
+      type: 'function',
+      name: 'generate_audio',
+      description: 'Generate expressive AI speech or voiceover audio using Gemini 3.8 TTS and display an inline audio player.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Voice direction and exact script to speak' },
+          title: { type: 'string', description: 'Short title for the audio clip' }
+        },
+        required: ['prompt']
+      }
+    },
+    {
+      type: 'function',
+      name: 'generate_music',
+      description: 'Compose an AI music track, beat, or jingle using Google Lyria and display an inline audio player.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Musical style, tempo (BPM), instruments, mood, and optional lyrics' },
+          title: { type: 'string', description: 'Track title' }
+        },
+        required: ['prompt']
+      }
+    }
+  ];
+
   const tools =
     execMode === 'Plan'
       ? [...readOnlyTools]
-      : [...readOnlyTools, ...writeTools, ...pcTools, ...integrationTools];
+      : [...readOnlyTools, ...writeTools, ...creativeMediaTools, ...pcTools, ...integrationTools];
 
   if (includeGoogleSearch) {
     tools.push({ type: 'google_search' });
   }
   return tools;
+}
+
+async function callMediaApi(bodyObj) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.settings.apiKey?.trim()) {
+    headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+  }
+  const res = await fetch('/api/media', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(bodyObj)
+  });
+  return res.json();
+}
+
+async function pollMediaUntilDone(interactionId, maxWaitMs = 180000) {
+  const started = Date.now();
+  while (Date.now() - started < maxWaitMs) {
+    await new Promise((r) => setTimeout(r, 4000));
+    const poll = await callMediaApi({ action: 'poll', interactionId });
+    if (!poll?.ok) return poll;
+    if (!poll.pending && poll.status === 'completed') return poll;
+  }
+  return { ok: false, error: 'Media rendering timed out. Try a shorter prompt.' };
 }
 
 async function callIntegrationsApi(provider, action, token, params = {}) {
@@ -491,6 +593,102 @@ async function executeTool(name, args = {}, assistantMsg = null) {
         });
     }
     return { ok: true, query: args.query, matches: matches.slice(0, 40) };
+  }
+
+  // Creative Media Studio Tools (Images, Logos, Video, Voiceover, Music)
+  if (
+    ['generate_image', 'generate_logo', 'generate_video', 'generate_audio', 'generate_music'].includes(name)
+  ) {
+    const pushMediaItem = (item) => {
+      if (!assistantMsg) return;
+      if (!Array.isArray(assistantMsg.generatedMedia)) assistantMsg.generatedMedia = [];
+      assistantMsg.generatedMedia.push(item);
+      emit('chat:change');
+    };
+
+    const slug = String(args.title || args.brand_name || name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'flux-media';
+
+    // If generate_logo includes crisp editable SVG vector code, save & display it right away!
+    let savedSvgPath = '';
+    if (name === 'generate_logo' && typeof args.svg_code === 'string' && args.svg_code.includes('<svg')) {
+      const svgClean = args.svg_code.trim();
+      savedSvgPath = `${slug}-logo.svg`;
+      upsertFile(savedSvgPath, svgClean, { select: true, source: 'agent' });
+      const b64Svg = btoa(unescape(encodeURIComponent(svgClean)));
+      pushMediaItem({
+        kind: 'image',
+        mimeType: 'image/svg+xml',
+        dataUrl: `data:image/svg+xml;base64,${b64Svg}`,
+        title: `${args.brand_name || 'Brand'} Logo (Vector SVG)`,
+        filename: savedSvgPath,
+        modelUsed: 'Vector SVG Studio'
+      });
+    }
+
+    let apiRes = await callMediaApi({
+      action: name,
+      prompt: String(args.prompt || ''),
+      aspectRatio: args.aspect_ratio || (name === 'generate_logo' ? '1:1' : '16:9'),
+      imageSize: '1K'
+    });
+
+    if (apiRes?.ok && apiRes.pending && apiRes.interactionId) {
+      apiRes = await pollMediaUntilDone(apiRes.interactionId);
+    }
+
+    if (apiRes?.ok && Array.isArray(apiRes.media) && apiRes.media.length > 0) {
+      for (let i = 0; i < apiRes.media.length; i++) {
+        let m = apiRes.media[i];
+        if (!m.data && m.uri) {
+          const fetched = await callMediaApi({ action: 'fetch_uri', uri: m.uri });
+          if (fetched?.ok && fetched.data) {
+            m = { ...m, data: fetched.data, mimeType: fetched.mimeType || m.mimeType };
+          }
+        }
+        if (!m.data) continue;
+        const ext = m.mimeType.includes('mp4')
+          ? 'mp4'
+          : m.mimeType.includes('wav')
+            ? 'wav'
+            : m.mimeType.includes('mpeg') || m.mimeType.includes('mp3')
+              ? 'mp3'
+              : m.mimeType.includes('jpeg') || m.mimeType.includes('jpg')
+                ? 'jpg'
+                : 'png';
+        pushMediaItem({
+          kind: m.kind || (name === 'generate_video' ? 'video' : name === 'generate_audio' || name === 'generate_music' ? 'audio' : 'image'),
+          mimeType: m.mimeType,
+          dataUrl: `data:${m.mimeType};base64,${m.data}`,
+          title: args.title || args.brand_name || (name === 'generate_video' ? 'Generated Video' : name === 'generate_music' ? 'Generated Music' : name === 'generate_audio' ? 'Generated Voiceover' : 'Generated Image'),
+          filename: `${slug}${i > 0 ? `-${i + 1}` : ''}.${ext}`,
+          modelUsed: apiRes.modelUsed || 'Gemini Media'
+        });
+      }
+      return {
+        ok: true,
+        generatedCount: apiRes.media.length,
+        savedSvgPath: savedSvgPath || undefined,
+        modelUsed: apiRes.modelUsed,
+        note: 'Rendered inline in chat with download buttons.'
+      };
+    }
+
+    // If vector SVG logo already succeeded even when paid raster image API returned quota/tier error
+    if (savedSvgPath) {
+      return {
+        ok: true,
+        savedSvgPath,
+        note: 'Vector SVG logo created, saved to workspace, and displayed inline with SVG + PNG export.'
+      };
+    }
+
+    return {
+      ok: false,
+      error: apiRes?.error || 'Media generation did not return output (check Gemini API tier/quota).'
+    };
   }
 
   // Real Local PC Bridge Tools
@@ -872,7 +1070,10 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
         onEvent: (event) => {
           const type = event.event_type;
 
-          if ((type === 'interaction.created' || type === 'interaction.start') && (event.interaction?.id || event.id)) {
+          if (type === 'flux.model_fallback' && event.to) {
+            assistantMsg.model = `${event.to} (auto-fallback)`;
+            emit('chat:change', conv.messages);
+          } else if ((type === 'interaction.created' || type === 'interaction.start') && (event.interaction?.id || event.id)) {
             completedInteractionId = event.interaction?.id || event.id;
           } else if (type === 'step.start') {
             const step = event.step || {};
@@ -1079,7 +1280,8 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
         // Multimodal screenshot result feeds live PNG directly back to Gemini Vision!
         let resultContent;
-        if (call.name === 'pc_screenshot' && result.ok && result.data) {
+        const shotB64 = result.imageBase64 || result.data;
+        if (call.name === 'pc_screenshot' && result.ok && shotB64) {
           resultContent = [
             {
               type: 'text',
@@ -1087,7 +1289,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
             },
             {
               type: 'image',
-              data: result.data,
+              data: shotB64,
               mime_type: result.mimeType || 'image/png'
             }
           ];

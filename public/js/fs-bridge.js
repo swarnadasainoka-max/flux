@@ -1,24 +1,30 @@
 /**
- * Real Local Disk Folder Bridge using the browser File System Access API.
- * Allows users to pick a real folder on their computer so Flux reads existing
- * project files and writes/updates/deletes files directly on disk.
+ * Universal Local Folder Bridge:
+ * 1. Uses native File System Access API (showDirectoryPicker) when available (Chrome/Edge/Brave with flag).
+ * 2. Falls back to Local PC Bridge (FluxPCBridge.exe) live disk read/write when connected!
+ * 3. Falls back to standard browser <input webkitdirectory> folder picker so Brave, Firefox,
+ *    and Safari NEVER hit a dead-end "unsupported browser" error!
  */
+
+import { pcBridgeState, pcListDir, pcReadFile, pcWriteFile } from './pc-bridge.js';
 
 const TEXT_EXTENSIONS = new Set([
   'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
   'json', 'md', 'txt', 'svg', 'xml', 'yml', 'yaml', 'env', 'gitignore',
-  'py', 'php', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'sh', 'sql'
+  'py', 'php', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'cs', 'sh', 'bat', 'ps1', 'sql', 'toml'
 ]);
 
 const IGNORED_DIRS = new Set([
-  'node_modules', '.git', '.next', 'dist', 'build', '.vercel', '.cache', '__pycache__'
+  'node_modules', '.git', '.next', 'dist', 'build', '.vercel', '.cache', '__pycache__', 'venv', '.venv', 'target'
 ]);
 
 const MAX_READ_FILES = 120;
 const MAX_FILE_BYTES = 512 * 1024; // 512 KB per text file
 
 let activeDirHandle = null;
+let activePcDirPath = '';
 let activeDirName = '';
+let activeSyncMode = 'none'; // 'native' | 'pc_bridge' | 'import' | 'none'
 
 export function supportsNativeDirectoryPicker() {
   return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
@@ -26,14 +32,18 @@ export function supportsNativeDirectoryPicker() {
 
 export function getConnectedFolderInfo() {
   return {
-    connected: Boolean(activeDirHandle),
-    name: activeDirName
+    connected: activeSyncMode === 'native' || activeSyncMode === 'pc_bridge',
+    mode: activeSyncMode,
+    name: activeDirName,
+    pcPath: activePcDirPath
   };
 }
 
 export function disconnectLocalFolder() {
   activeDirHandle = null;
+  activePcDirPath = '';
   activeDirName = '';
+  activeSyncMode = 'none';
 }
 
 function isReadableTextFile(filename) {
@@ -66,46 +76,158 @@ async function readDirRecursive(dirHandle, prefix = '', filesMap = {}, counter =
   return filesMap;
 }
 
-/**
- * Prompts the user to select a real local folder with read/write permission.
- * Returns { name, files } on success, or null if cancelled.
- */
-export async function pickLocalFolder() {
-  if (!supportsNativeDirectoryPicker()) {
-    throw new Error('UNSUPPORTED_BROWSER');
-  }
+function pickFolderViaInputElement() {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.setAttribute('webkitdirectory', '');
+    input.setAttribute('directory', '');
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    document.body.appendChild(input);
 
-  let dirHandle;
-  try {
-    dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-  } catch (err) {
-    if (err?.name === 'AbortError') return null;
-    throw err;
-  }
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(val);
+    };
 
-  if (typeof dirHandle.queryPermission === 'function') {
-    const perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-    if (perm !== 'granted' && typeof dirHandle.requestPermission === 'function') {
-      const req = await dirHandle.requestPermission({ mode: 'readwrite' });
-      if (req !== 'granted') {
-        throw new Error('Folder write permission was denied.');
+    input.addEventListener('cancel', () => finish(null));
+    input.addEventListener('change', async () => {
+      const selected = Array.from(input.files || []);
+      if (selected.length === 0) return finish(null);
+
+      const filesMap = {};
+      let rootName = 'Local Folder';
+      let count = 0;
+
+      for (const file of selected) {
+        if (count >= MAX_READ_FILES) break;
+        const relRaw = file.webkitRelativePath || file.name;
+        const parts = relRaw.split('/').filter(Boolean);
+        if (parts.length > 1) {
+          rootName = parts[0];
+        }
+        const subParts = parts.length > 1 ? parts.slice(1) : parts;
+        if (subParts.some((seg) => IGNORED_DIRS.has(seg) || seg.startsWith('.'))) continue;
+        const fileName = subParts[subParts.length - 1];
+        if (!isReadableTextFile(fileName) || file.size > MAX_FILE_BYTES) continue;
+
+        try {
+          filesMap[subParts.join('/')] = await file.text();
+          count += 1;
+        } catch {
+          // Skip unreadable file
+        }
+      }
+
+      activeDirHandle = null;
+      activePcDirPath = '';
+      activeDirName = rootName;
+      activeSyncMode = 'import';
+      finish({ name: rootName, files: filesMap, mode: 'import' });
+    });
+
+    input.click();
+  });
+}
+
+async function pickFolderViaPcBridge() {
+  const suggested = pcBridgeState.config.defaultCwd || pcBridgeState.info?.cwd || '';
+  const chosen = window.prompt(
+    'Enter the full folder path on your PC (FluxPCBridge.exe will read & live-save directly there):',
+    suggested
+  );
+  if (!chosen || !chosen.trim()) return null;
+
+  const cleanDir = chosen.trim();
+  const listed = await pcListDir(cleanDir);
+  const filesMap = {};
+  if (listed?.ok && Array.isArray(listed.entries)) {
+    let count = 0;
+    for (const entry of listed.entries) {
+      if (count >= 40) break;
+      if (entry.type === 'file' && isReadableTextFile(entry.name)) {
+        const sep = cleanDir.includes('\\') ? '\\' : '/';
+        const fullPath = `${cleanDir.replace(/[\\/]+$/, '')}${sep}${entry.name}`;
+        const readRes = await pcReadFile(fullPath);
+        if (readRes?.ok && typeof readRes.content === 'string') {
+          filesMap[entry.name] = readRes.content;
+          count += 1;
+        }
       }
     }
   }
 
-  activeDirHandle = dirHandle;
-  activeDirName = dirHandle.name || 'Local Folder';
-  const files = await readDirRecursive(dirHandle);
-  return { name: activeDirName, files };
+  const baseName = cleanDir.split(/[\\/]/).filter(Boolean).pop() || cleanDir;
+  activeDirHandle = null;
+  activePcDirPath = cleanDir;
+  activeDirName = baseName;
+  activeSyncMode = 'pc_bridge';
+  return { name: baseName, files: filesMap, mode: 'pc_bridge', pcPath: cleanDir };
 }
 
 /**
- * Writes a file (creating any intermediate subfolders) directly inside the connected local folder.
+ * Prompts the user to select a local folder using the best available method
+ * for their browser (Native API -> PC Bridge -> Universal webkitdirectory picker).
+ */
+export async function pickLocalFolder() {
+  // 1. Native File System Access API (Chrome / Edge / Brave with flag)
+  if (supportsNativeDirectoryPicker()) {
+    let dirHandle;
+    try {
+      dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    } catch (err) {
+      if (err?.name === 'AbortError') return null;
+      throw err;
+    }
+
+    if (typeof dirHandle.queryPermission === 'function') {
+      const perm = await dirHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted' && typeof dirHandle.requestPermission === 'function') {
+        const req = await dirHandle.requestPermission({ mode: 'readwrite' });
+        if (req !== 'granted') {
+          throw new Error('Folder write permission was denied.');
+        }
+      }
+    }
+
+    activeDirHandle = dirHandle;
+    activePcDirPath = '';
+    activeDirName = dirHandle.name || 'Local Folder';
+    activeSyncMode = 'native';
+    const files = await readDirRecursive(dirHandle);
+    return { name: activeDirName, files, mode: 'native' };
+  }
+
+  // 2. Live Local PC Bridge (works in Brave, Firefox, Safari — full real disk read/write!)
+  if (pcBridgeState.connected) {
+    return pickFolderViaPcBridge();
+  }
+
+  // 3. Universal browser folder picker (works in Brave, Firefox, Safari without any flags!)
+  return pickFolderViaInputElement();
+}
+
+/**
+ * Writes a file directly inside the connected local folder (Native FS or PC Bridge).
  */
 export async function syncFileToDisk(relPath, content) {
-  if (!activeDirHandle) return false;
   const clean = String(relPath || '').replace(/^\/+/, '').trim();
   if (!clean) return false;
+
+  if (activeSyncMode === 'pc_bridge' && activePcDirPath && pcBridgeState.connected) {
+    const sep = activePcDirPath.includes('\\') ? '\\' : '/';
+    const relOs = sep === '\\' ? clean.replace(/\//g, '\\') : clean;
+    const fullPath = `${activePcDirPath.replace(/[\\/]+$/, '')}${sep}${relOs}`;
+    const res = await pcWriteFile(fullPath, content ?? '');
+    return Boolean(res?.ok);
+  }
+
+  if (!activeDirHandle) return false;
 
   const segments = clean.split('/').filter(Boolean);
   if (segments.length === 0) return false;
@@ -148,7 +270,7 @@ export async function deleteFileFromDisk(relPath) {
  * Writes all files in a workspace map into the connected local folder.
  */
 export async function syncAllFilesToDisk(filesMap) {
-  if (!activeDirHandle) return 0;
+  if (!activeDirHandle && !(activeSyncMode === 'pc_bridge' && activePcDirPath)) return 0;
   let count = 0;
   for (const [relPath, content] of Object.entries(filesMap || {})) {
     await syncFileToDisk(relPath, content);

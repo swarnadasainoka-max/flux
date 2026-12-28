@@ -44,9 +44,12 @@ import { buildZipBlob, slugifyFilename, triggerDownload } from './zip.js';
 
 const MODEL_LABELS = {
   'gemini-helium': 'Gemini Helium',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
   'gemini-4-neon': 'Gemini 4 Neon',
   'gemini-4-carbon': 'Gemini 4 Carbon',
-  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite'
+  'gemma-4-31b-it': 'Gemma 4 31B'
 };
 
 const EFFORT_LABELS = {
@@ -373,16 +376,28 @@ function bootstrap() {
       bindLocalFolderToActiveProject(picked.name, picked.files);
       updateComposerMeta();
       const count = Object.keys(picked.files).length;
-      showToast(
-        `Connected folder "${picked.name}" (${count} ${count === 1 ? 'file' : 'files'}). Flux will now write directly to this folder!`,
-        'success'
-      );
-    } catch (err) {
-      if (err?.message === 'UNSUPPORTED_BROWSER') {
-        showToast('Direct folder access requires Chrome, Edge, or Brave on desktop. Use Export (.zip) on this browser.', 'error');
+      if (picked.mode === 'import') {
+        showToast(
+          `Loaded folder "${picked.name}" (${count} ${count === 1 ? 'file' : 'files'}). Connect FluxPCBridge.exe for automatic live saving back to disk!`,
+          'success'
+        );
       } else {
-        showToast(`Could not open folder: ${err?.message || 'Permission denied'}`, 'error');
+        showToast(
+          `Connected folder "${picked.name}" (${count} ${count === 1 ? 'file' : 'files'}). Flux will now write directly to this folder!`,
+          'success'
+        );
       }
+    } catch (err) {
+      showToast(`Could not open folder: ${err?.message || 'Permission denied'}`, 'error');
+    }
+  };
+
+  const prefillPrompt = (prefix) => {
+    const input = document.getElementById('chatInput');
+    if (input) {
+      input.value = prefix;
+      input.focus();
+      input.setSelectionRange(prefix.length, prefix.length);
     }
   };
 
@@ -391,6 +406,11 @@ function bootstrap() {
     onSubmitPrompt: runPromptFlow,
     onOpenWorkspaceTab: (tab) => drawerCtrl.openWorkspaceTab(tab),
     onSlashCommand: (cmd) => {
+      if (cmd === '/image') { prefillPrompt('Generate an image of '); return true; }
+      if (cmd === '/logo') { prefillPrompt('Design a professional brand logo for '); return true; }
+      if (cmd === '/video') { prefillPrompt('Generate a cinematic video of '); return true; }
+      if (cmd === '/voice') { prefillPrompt('Generate a voiceover audio saying: '); return true; }
+      if (cmd === '/music') { prefillPrompt('Compose a music track in style: '); return true; }
       if (cmd === '/pc') { openPcBridgeModal(); return true; }
       if (cmd === '/terminal') { drawerCtrl.openWorkspaceTab('terminal'); return true; }
       if (cmd === '/folder') { handlePickLocalFolder(); return true; }

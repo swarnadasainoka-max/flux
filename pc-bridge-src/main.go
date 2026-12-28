@@ -635,6 +635,35 @@ func main() {
 			return
 		}
 
+		// Friendly browser status & 1-click auto-pair page when visiting http://127.0.0.1:4789 directly
+		if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/status") {
+			pairURL := fmt.Sprintf("%s/?pc_pair=%s", fluxAppOrigin, bridgeToken)
+			tools := detectInstalledTools()
+			toolsText := "None detected yet (Flux AI can install via winget)"
+			if len(tools) > 0 {
+				toolsText = strings.Join(tools, ", ")
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FLUX AI — Local PC Bridge</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#eef0f4;font-family:Inter,system-ui,sans-serif;padding:20px}
+.card{max-width:520px;width:100%%;background:#121316;border:1px solid #262932;border-radius:16px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.badge{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:99px;background:rgba(16,185,129,.14);color:#10b981;font-size:12px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%%;background:#10b981;box-shadow:0 0 8px #10b981}
+h1{margin:14px 0 6px;font-size:21px}p{margin:0 0 14px;color:#9ba3b4;font-size:13.5px;line-height:1.55}
+.meta{background:#0b0c0f;border:1px solid #22252e;border-radius:10px;padding:12px 14px;font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1;margin-bottom:18px;word-break:break-all}
+.btn{display:inline-block;width:100%%;box-sizing:border-box;text-align:center;padding:11px 16px;border-radius:10px;background:#eef0f4;color:#07080a;font-weight:600;text-decoration:none;font-size:14px}
+.btn:hover{opacity:.92}.tip{margin-top:14px;font-size:12px;color:#94a3b8;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.22);padding:10px 12px;border-radius:9px}</style></head>
+<body><div class="card"><span class="badge"><span class="dot"></span>Local PC Bridge ONLINE</span>
+<h1>FLUX AI PC Bridge v%s</h1>
+<p>Your computer (<strong>%s</strong>) is ready for multi-language coding, package installs, PC control, and games.</p>
+<div class="meta"><strong>Workspace:</strong> %s<br><strong>Detected Runtimes:</strong> %s<br><strong>Pair Token:</strong> %s</div>
+<a class="btn" href="%s">Open FLUX AI &amp; Auto-Connect Now →</a>
+<div class="tip"><strong>Using Brave Browser?</strong> Click the orange Brave Lion icon in the address bar on <code>flux-ai-ide.vercel.app</code> and toggle <strong>Shields DOWN</strong> so Brave allows localhost PC Bridge connections.</div>
+</div></body></html>`, bridgeVersion, hostname, defaultCwd, toolsText, bridgeToken, pairURL)
+			return
+		}
+
 		auth := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		if auth != bridgeToken {
 			sendJSON(w, http.StatusUnauthorized, map[string]any{
