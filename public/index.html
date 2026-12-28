@@ -367,6 +367,11 @@
               <span>Review</span>
               <span id="overviewPreviewBadge" class="overview-count">Preview</span>
             </button>
+            <button type="button" class="overview-row" id="btnOverviewBrowser">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.5 2.4 3.4 2.4 5.6S9.6 12.1 8 13.6C6.4 12.1 5.6 10.2 5.6 8S6.4 3.9 8 2.4Z"/></svg>
+              <span>Browser</span>
+              <span class="overview-count">Web</span>
+            </button>
             <button type="button" class="overview-row" id="btnOverviewFiles">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h5.2L12.5 5.8v7.7H4V2.5Z"/><path d="M9 2.5V6h3.5"/></svg>
               <span>Files</span>
@@ -402,11 +407,12 @@
         <!-- Resizer between Chat & Right Workspace Drawer -->
         <div id="drawerResizer" class="drawer-resizer hidden" role="separator" aria-orientation="vertical"></div>
 
-        <!-- Slide-Out Right Workspace Drawer (Preview + Code Editor + Console) -->
+        <!-- Slide-Out Right Workspace Drawer (Preview + Browser + Code Editor + Terminal) -->
         <aside id="workspaceDrawer" class="workspace-drawer hidden" aria-label="Flux Workspace Drawer">
           <div class="drawer-header">
             <div class="drawer-tabs" role="tablist">
               <button class="drawer-tab active" data-drawer-tab="preview" role="tab" aria-selected="true">Preview</button>
+              <button class="drawer-tab" data-drawer-tab="browser" role="tab" aria-selected="false">Browser</button>
               <button class="drawer-tab" data-drawer-tab="code" role="tab" aria-selected="false">Code</button>
               <button class="drawer-tab" data-drawer-tab="split" role="tab" aria-selected="false">Split</button>
               <button class="drawer-tab" data-drawer-tab="terminal" role="tab" aria-selected="false">Terminal</button>
@@ -469,6 +475,9 @@
                     <div class="editor-tab-actions">
                       <button id="btnRunCode" type="button" class="run-code-btn" title="Run active file (Python, C++, C, Java, Go, Rust, JS, etc.)">
                         <span>▶ Run</span>
+                      </button>
+                      <button id="btnBuildExe" type="button" class="build-exe-btn" title="Build Windows .exe / Desktop package from active file">
+                        <span>Build .exe</span>
                       </button>
                       <button id="btnCopyCode" class="chrome-icon-btn icon-xs" title="Copy code">
                         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5"/></svg>
@@ -535,16 +544,58 @@
               </div>
             </div>
 
-            <!-- Real Local PC Terminal Panel inside Drawer -->
+            <!-- Built-In Multi-Tab Browser Panel inside Drawer (Antigravity-style) -->
+            <div id="drawerBrowserPane" class="drawer-browser-pane">
+              <div class="browser-tabbar">
+                <div id="browserTabsStrip" class="browser-tabs-strip" role="tablist"></div>
+                <button type="button" id="btnBrowserNewTab" class="browser-new-tab-btn" title="New browser tab" aria-label="New browser tab">+</button>
+              </div>
+              <div class="browser-toolbar">
+                <div class="browser-nav-btns">
+                  <button type="button" id="btnBrowserBack" class="chrome-icon-btn icon-xs" title="Back" disabled>
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 3.5 5.2 8l4.6 4.5"/></svg>
+                  </button>
+                  <button type="button" id="btnBrowserForward" class="chrome-icon-btn icon-xs" title="Forward" disabled>
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.5 10.8 8l-4.6 4.5"/></svg>
+                  </button>
+                  <button type="button" id="btnBrowserReload" class="chrome-icon-btn icon-xs" title="Reload page">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.6h-2.6"/></svg>
+                  </button>
+                </div>
+
+                <form id="browserUrlForm" class="browser-url-form">
+                  <span class="browser-url-icon" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.6"/><path d="M8 7v3.6M8 4.9h.01"/></svg>
+                  </span>
+                  <input id="browserUrlInput" type="text" class="browser-url-input" placeholder="127.0.0.1:3000 or https://example.com" autocomplete="off" spellcheck="false" />
+                </form>
+
+                <button type="button" id="btnBrowserModeToggle" class="browser-mode-pill" title="Toggle Direct or Proxy mode">Direct</button>
+                <button type="button" id="btnBrowserOpenExternal" class="chrome-icon-btn icon-xs" title="Open URL in external browser tab">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3"/></svg>
+                </button>
+              </div>
+              <div id="browserLoadingBar" class="browser-loading-bar"></div>
+              <div class="browser-viewport">
+                <iframe
+                  id="browserIframe"
+                  class="browser-iframe"
+                  title="FLUX Built-in Browser"
+                  sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin"
+                ></iframe>
+              </div>
+            </div>
+
+            <!-- Hybrid Cloud + Local PC Terminal Panel inside Drawer -->
             <div id="drawerTerminalPane" class="drawer-terminal-pane">
               <div class="pc-terminal-header">
                 <div class="pc-terminal-meta">
-                  <span id="pcTermStatusDot" class="pc-status-dot"></span>
-                  <span id="pcTermStatusText">Local PC Offline</span>
+                  <span id="pcTermStatusDot" class="pc-status-dot online"></span>
+                  <span id="pcTermStatusText">Cloud Terminal Ready</span>
                   <code id="pcTermCwd"></code>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  <button type="button" id="btnTermConnectPc" class="btn btn-secondary btn-xs">Connect PC</button>
+                  <button type="button" id="btnTermConnectPc" class="btn btn-secondary btn-xs">Desktop App</button>
                   <button type="button" id="btnTermClear" class="btn btn-ghost btn-xs">Clear</button>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import { initAdminPanel } from './admin.js';
 import { resolveToolApproval, runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
 import { initGoogleAuth } from './auth.js';
+import { initBuiltInBrowser } from './browser-ui.js';
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
@@ -9,6 +10,7 @@ import {
   downloadUnixLauncher,
   downloadWindowsLauncher,
   pcBridgeState,
+  pcBuildExe,
   pcExec,
   pcToggleStartup,
   pingPcBridge,
@@ -424,6 +426,92 @@ function bootstrap() {
     }
   });
 
+  // Built-in Multi-Tab Browser (Antigravity-style)
+  initBuiltInBrowser({
+    openWorkspaceTab: (tab) => drawerCtrl.openWorkspaceTab(tab),
+    showToast
+  });
+
+  // One-Click Build .exe / Windows Desktop Package button in Code Editor
+  document.getElementById('btnBuildExe')?.addEventListener('click', async () => {
+    const proj = getActiveProject();
+    const activePath = proj?.activeFile || '';
+    const code = activePath && proj?.files ? proj.files[activePath] : '';
+    if (!activePath || !code) {
+      showToast('Open a Python, C++, C, Go, Rust, C#, or HTML file first.', 'error');
+      return;
+    }
+    const baseName = slugifyFilename(activePath.replace(/\.[^.]+$/, ''), 'flux-app');
+    const outExe = `${baseName}.exe`;
+    drawerCtrl.openWorkspaceTab('terminal');
+
+    if (pcBridgeState.connected) {
+      showToast(`Compiling native ${outExe} on your PC...`, 'info');
+      const res = await pcBuildExe({ filename: activePath, content: code, outputName: outExe });
+      if (res?.ok) {
+        showToast(`Built ${res.exePath || outExe}!`, 'success');
+      } else {
+        showToast(res?.error || `Build failed — check Terminal output.`, 'error');
+      }
+      return;
+    }
+
+    // Web Mode: Verify in Cloud Compiler + generate downloadable Windows Desktop App / Native Build Kit!
+    const ext = (activePath.split('.').pop() || '').toLowerCase();
+    showToast(`Building Windows package for ${activePath}...`, 'info');
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.settings.apiKey?.trim()) headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+      const res = await fetch('/api/terminal', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          command: `build-exe ${activePath} -o ${outExe}`,
+          files: proj.files || {},
+          projectName: proj.name || 'workspace'
+        })
+      });
+      const data = await res.json();
+      pcBridgeState.terminalHistory.push({
+        time: Date.now(),
+        command: `build-exe ${activePath} -o ${outExe}`,
+        cwd: `/flux/${proj.name}`,
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1)
+      });
+      emit('pc:terminal', pcBridgeState.terminalHistory);
+
+      if (ext === 'html' || ext === 'htm') {
+        const bundled = bundleWorkspaceHtml(proj.files || {});
+        const hta = `<!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="x-ua-compatible" content="ie=edge" />
+<HTA:APPLICATION APPLICATIONNAME="${baseName}" BORDER="thick" CAPTION="yes" MAXIMIZEBUTTON="yes" MINIMIZEBUTTON="yes" SYSMENU="yes" />
+</head>
+<body style="margin:0;padding:0;">${bundled}</body>
+</html>`;
+        triggerDownload(new Blob([hta], { type: 'application/hta; charset=utf-8' }), `${baseName}.hta`);
+        showToast(`Downloaded ${baseName}.hta (double-click on Windows to run as standalone app!) — or use FluxAI.exe for native .exe!`, 'success');
+      } else {
+        const buildCmd =
+          ext === 'go' ? `go build -o "${outExe}" "${activePath}"`
+            : ext === 'cpp' || ext === 'cc' ? `g++ -std=c++20 -O2 "${activePath}" -o "${outExe}"`
+              : ext === 'c' ? `gcc -O2 "${activePath}" -o "${outExe}"`
+                : ext === 'rs' ? `rustc -O "${activePath}" -o "${outExe}"`
+                  : ext === 'cs' ? `"C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe" /optimize+ /out:"${outExe}" "${activePath}"`
+                    : `pyinstaller --onefile --name "${baseName}" "${activePath}"`;
+        const bat = `@echo off\r\ntitle FLUX AI Build - ${outExe}\r\necho Building ${outExe}...\r\n${buildCmd}\r\nif %errorlevel%==0 (\r\n  echo.\r\n  echo SUCCESS! Built ${outExe}\r\n) else (\r\n  echo Build failed. Make sure the compiler is installed or open FluxAI.exe Desktop App.\r\n)\r\npause\r\n`;
+        const zipFiles = { ...(proj.files || {}), 'build-exe.bat': bat };
+        triggerDownload(buildZipBlob(zipFiles), `${baseName}-windows-build.zip`);
+        showToast(`Downloaded ${baseName}-windows-build.zip (extract & double-click build-exe.bat, or open FluxAI.exe for 1-click native .exe!).`, 'success');
+      }
+    } catch (err) {
+      showToast(`Build failed: ${err?.message || 'Network error'}`, 'error');
+    }
+  });
+
   const exportZipNow = () => {
     const proj = getActiveProject();
     if (!proj || Object.keys(proj.files || {}).length === 0) {
@@ -477,6 +565,7 @@ function bootstrap() {
       if (cmd === '/voice') { prefillPrompt('Generate a voiceover audio saying: '); return true; }
       if (cmd === '/music') { prefillPrompt('Compose a music track in style: '); return true; }
       if (cmd === '/pc') { openPcBridgeModal(); return true; }
+      if (cmd === '/browser') { drawerCtrl.openWorkspaceTab('browser'); return true; }
       if (cmd === '/terminal') { drawerCtrl.openWorkspaceTab('terminal'); return true; }
       if (cmd === '/folder') { handlePickLocalFolder(); return true; }
       if (cmd === '/preview') { drawerCtrl.openWorkspaceTab('preview'); return true; }
@@ -913,7 +1002,8 @@ function bootstrap() {
     pcStatusLabel.textContent = isDesktop ? 'Desktop App' : online ? 'PC Connected' : 'Desktop App';
     pcModalStatusBanner.classList.toggle('online', online);
     pcModalDot.classList.toggle('online', online);
-    pcTermStatusDot.classList.toggle('online', online);
+    // Terminal is ALWAYS ready (either Local PC Native Shell or Cloud Terminal!)
+    pcTermStatusDot.classList.add('online');
     if (pcManualTokenGroup) {
       pcManualTokenGroup.classList.toggle('hidden', isDesktop);
     }
@@ -923,7 +1013,7 @@ function bootstrap() {
         ? `FLUX AI Desktop Active · ${info.hostname || 'This PC'}`
         : `Connected · ${info.hostname || 'Local PC'}`;
       pcModalStatusSub.textContent = `${info.platform || ''} (${info.arch || ''}) · ${info.runtime || info.nodeVersion || info.node || 'Ready'}`;
-      pcTermStatusText.textContent = `Connected: ${info.hostname || 'Local PC'}`;
+      pcTermStatusText.textContent = `Native PC Shell · ${info.hostname || 'Local PC'}`;
       pcTermCwd.textContent = pcBridgeState.config.defaultCwd || info.cwd || info.defaultCwd || '';
       if (pcStartupRow) {
         pcStartupRow.classList.toggle('hidden', info.platform !== 'windows');
@@ -942,8 +1032,8 @@ function bootstrap() {
     } else {
       pcModalStatusTitle.textContent = 'Web Mode (Desktop App Available)';
       pcModalStatusSub.textContent = 'Install & open FluxAI.exe for standalone Desktop App mode with full PC & multi-language support.';
-      pcTermStatusText.textContent = 'Local PC Offline';
-      pcTermCwd.textContent = '';
+      pcTermStatusText.textContent = 'Cloud Terminal Ready';
+      pcTermCwd.textContent = `/flux/${getActiveProject()?.name || 'workspace'}`;
       if (pcStartupRow) pcStartupRow.classList.add('hidden');
     }
     renderPcTerminal();
@@ -954,21 +1044,19 @@ function bootstrap() {
     if (url) drawerCtrl.openWorkspaceTab('preview');
   });
 
+  on('workspace:open-tab', (tab) => {
+    if (tab) drawerCtrl.openWorkspaceTab(tab);
+  });
+
   function renderPcTerminal() {
     pcTerminalOutput.innerHTML = '';
     if (pcBridgeState.terminalHistory.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'pc-term-empty';
       if (pcBridgeState.connected) {
-        empty.innerHTML = '<span>Local PC Engine is active! Run any shell command below (e.g. <code>python --version</code>, <code>node -v</code>, <code>npm install</code>) or ask Flux in chat.</span>';
+        empty.innerHTML = '<span>Native PC Shell is active! Run any command below (e.g. <code>python main.py</code>, <code>g++ main.cpp -o app.exe</code>, <code>go build -o app.exe</code>, <code>pyinstaller --onefile app.py</code>, <code>npm install</code>) or ask Flux in chat.</span>';
       } else {
-        empty.innerHTML = '<span>Install &amp; open FluxAI.exe Desktop App to run Python, React, Node, Go, Rust, install packages, and control your PC or play games.</span>';
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-primary btn-xs';
-        btn.textContent = 'Get Desktop App (.exe)';
-        btn.addEventListener('click', openPcBridgeModal);
-        empty.appendChild(btn);
+        empty.innerHTML = '<span><strong>Cloud Terminal is ready!</strong> Type commands below right now: <code>help</code>, <code>ls</code>, <code>python app.py</code>, <code>g++ main.cpp -o app.exe</code>, <code>go run main.go</code>, <code>node -e "console.log(42)"</code>, or <code>build-exe main.cpp</code>.<br/><span style="opacity:.78;">For native Windows .exe compiling &amp; full PC control, open FluxAI.exe Desktop App.</span></span>';
       }
       pcTerminalOutput.appendChild(empty);
       return;
@@ -1066,20 +1154,47 @@ function bootstrap() {
     e.preventDefault();
     const cmd = pcTerminalInput.value.trim();
     if (!cmd) return;
-    if (!pcBridgeState.connected) {
-      const check = await pingPcBridge();
-      if (!check.ok) {
-        showToast('Connect your Local PC Bridge first to run real shell commands.', 'error');
-        openPcBridgeModal();
-        return;
-      }
+    if (cmd.toLowerCase() === 'clear' || cmd.toLowerCase() === 'cls') {
+      pcTerminalInput.value = '';
+      pcBridgeState.terminalHistory = [];
+      renderPcTerminal();
+      return;
     }
+
     pcTerminalInput.value = '';
     pcTerminalInput.disabled = true;
     try {
-      await pcExec(cmd);
+      if (pcBridgeState.connected) {
+        await pcExec(cmd);
+      } else {
+        const proj = getActiveProject();
+        const headers = { 'Content-Type': 'application/json' };
+        if (state.settings.apiKey?.trim()) headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+        const res = await fetch('/api/terminal', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            command: cmd,
+            files: proj?.files || {},
+            projectName: proj?.name || 'workspace'
+          })
+        });
+        const data = await res.json();
+        pcBridgeState.terminalHistory.push({
+          time: Date.now(),
+          command: cmd,
+          cwd: `/flux/${proj?.name || 'workspace'}`,
+          stdout: data.stdout || '',
+          stderr: data.stderr || (data.ok ? '' : data.error || ''),
+          exitCode: data.exitCode ?? (data.ok ? 0 : 1)
+        });
+        if (pcBridgeState.terminalHistory.length > 80) {
+          pcBridgeState.terminalHistory.shift();
+        }
+        emit('pc:terminal', pcBridgeState.terminalHistory);
+      }
     } catch (err) {
-      showToast(`Command failed: ${err?.message || 'Bridge error'}`, 'error');
+      showToast(`Command failed: ${err?.message || 'Terminal error'}`, 'error');
     } finally {
       pcTerminalInput.disabled = false;
       pcTerminalInput.focus();
@@ -1155,6 +1270,7 @@ function bootstrap() {
   }
 
   document.getElementById('btnOverviewReview').addEventListener('click', () => drawerCtrl.openWorkspaceTab('preview'));
+  document.getElementById('btnOverviewBrowser')?.addEventListener('click', () => drawerCtrl.openWorkspaceTab('browser'));
   document.getElementById('btnOverviewFiles').addEventListener('click', () => drawerCtrl.openWorkspaceTab('code'));
   document.getElementById('btnOverviewTerminal').addEventListener('click', () => {
     drawerCtrl.openWorkspaceTab('terminal');

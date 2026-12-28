@@ -268,6 +268,28 @@ export function pcToggleStartup(enable = true) {
   return pcFetch('/startup', 'POST', { enable: Boolean(enable) });
 }
 
+export async function pcBuildExe({ filename, content = '', outputName = '', cwd = '' }) {
+  const res = await pcFetch('/build-exe', 'POST', {
+    filename,
+    content,
+    outputName,
+    cwd: cwd || pcBridgeState.config.defaultCwd || ''
+  });
+  pcBridgeState.terminalHistory.push({
+    time: Date.now(),
+    command: `build-exe ${filename}${outputName ? ` -o ${outputName}` : ''}`,
+    cwd: res.cwd || cwd || '',
+    stdout: res.stdout || (res.ok ? `Built ${res.exePath || outputName}` : ''),
+    stderr: res.stderr || (res.ok ? '' : res.error || 'Build failed'),
+    exitCode: res.exitCode ?? (res.ok ? 0 : 1)
+  });
+  if (pcBridgeState.terminalHistory.length > 60) {
+    pcBridgeState.terminalHistory.shift();
+  }
+  emit('pc:terminal', pcBridgeState.terminalHistory);
+  return res;
+}
+
 export function downloadWindowsLauncher() {
   const origin = window.location.origin;
   const token = pcBridgeState.config.token;

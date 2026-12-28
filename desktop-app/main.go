@@ -683,6 +683,166 @@ func buildCloudReverseProxy() *httputil.ReverseProxy {
 	return proxy
 }
 
+func findWindowsCsc() string {
+	candidates := []string{
+		`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`,
+		`C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe`,
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	if p, err := exec.LookPath("csc.exe"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func buildNativeExe(filename, content, outputName, cwd string) map[string]any {
+	workDir := resolvePath(cwd)
+	_ = os.MkdirAll(workDir, 0o755)
+	cleanName := strings.TrimSpace(filename)
+	if cleanName == "" {
+		return map[string]any{"ok": false, "error": "filename is required"}
+	}
+	srcPath := filepath.Join(workDir, cleanName)
+	if content != "" {
+		_ = os.MkdirAll(filepath.Dir(srcPath), 0o755)
+		if err := os.WriteFile(srcPath, []byte(content), 0o644); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(cleanName))
+	base := strings.TrimSuffix(filepath.Base(cleanName), ext)
+	outFile := strings.TrimSpace(outputName)
+	if outFile == "" {
+		outFile = base + ".exe"
+	}
+	if !strings.HasSuffix(strings.ToLower(outFile), ".exe") && runtime.GOOS == "windows" {
+		outFile += ".exe"
+	}
+	exePath := filepath.Join(workDir, outFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	var compilerUsed string
+
+	switch ext {
+	case ".go":
+		compilerUsed = "go build"
+		cmd = exec.CommandContext(ctx, "go", "build", "-o", exePath, srcPath)
+	case ".cpp", ".cc", ".cxx":
+		if _, err := exec.LookPath("g++"); err == nil {
+			compilerUsed = "g++"
+			cmd = exec.CommandContext(ctx, "g++", "-std=c++20", "-O2", srcPath, "-o", exePath)
+		} else if _, err := exec.LookPath("clang++"); err == nil {
+			compilerUsed = "clang++"
+			cmd = exec.CommandContext(ctx, "clang++", "-std=c++20", "-O2", srcPath, "-o", exePath)
+		} else {
+			return map[string]any{"ok": false, "cwd": workDir, "error": "C++ compiler (g++/clang++) not found. Ask Flux to install MinGW-w64 via winget!"}
+		}
+	case ".c":
+		if _, err := exec.LookPath("gcc"); err == nil {
+			compilerUsed = "gcc"
+			cmd = exec.CommandContext(ctx, "gcc", "-O2", srcPath, "-o", exePath)
+		} else {
+			return map[string]any{"ok": false, "cwd": workDir, "error": "C compiler (gcc) not found. Ask Flux to install MinGW-w64 via winget!"}
+		}
+	case ".rs":
+		compilerUsed = "rustc"
+		cmd = exec.CommandContext(ctx, "rustc", "-O", srcPath, "-o", exePath)
+	case ".py":
+		if _, err := exec.LookPath("pyinstaller"); err == nil {
+			compilerUsed = "pyinstaller"
+			cmd = exec.CommandContext(ctx, "pyinstaller", "--onefile", "--distpath", workDir, "--name", strings.TrimSuffix(outFile, ".exe"), srcPath)
+		} else {
+			compilerUsed = "python -m PyInstaller"
+			cmd = exec.CommandContext(ctx, "python", "-m", "PyInstaller", "--onefile", "--distpath", workDir, "--name", strings.TrimSuffix(outFile, ".exe"), srcPath)
+		}
+	case ".cs":
+		csc := findWindowsCsc()
+		if csc == "" {
+			return map[string]any{"ok": false, "cwd": workDir, "error": "C# compiler (csc.exe) not found."}
+		}
+		compilerUsed = csc
+		cmd = exec.CommandContext(ctx, csc, "/nologo", "/optimize+", "/out:"+exePath, srcPath)
+	case ".html", ".htm":
+		// Wrap HTML into a native standalone Windows .exe using built-in Windows .NET csc.exe!
+		csc := findWindowsCsc()
+		if csc == "" {
+			return map[string]any{"ok": false, "cwd": workDir, "error": "Windows .NET csc.exe not found on this OS."}
+		}
+		wrapperCs := filepath.Join(workDir, base+"_launcher.cs")
+		csCode := fmt.Sprintf(`using System;
+using System.Diagnostics;
+using System.IO;
+class FluxAppLauncher {
+  static void Main() {
+    string dir = AppDomain.CurrentDomain.BaseDirectory;
+    string html = Path.Combine(dir, %q);
+    string uri = new Uri(html).AbsoluteUri;
+    string[] browsers = new string[] {
+      @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+      @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+      @"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    };
+    foreach (string b in browsers) {
+      if (File.Exists(b)) {
+        Process.Start(b, "--app=\"" + uri + "\" --window-size=1280,820");
+        return;
+      }
+    }
+    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+  }
+}
+`, filepath.Base(srcPath))
+		_ = os.WriteFile(wrapperCs, []byte(csCode), 0o644)
+		compilerUsed = "Windows .NET csc.exe"
+		cmd = exec.CommandContext(ctx, csc, "/nologo", "/target:winexe", "/out:"+exePath, wrapperCs)
+	default:
+		return map[string]any{"ok": false, "cwd": workDir, "error": fmt.Sprintf("Unsupported .exe build extension: %s (use .go, .cpp, .c, .py, .rs, .cs, or .html)", ext)}
+	}
+
+	cmd.Dir = workDir
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	exitCode := 0
+	if err != nil {
+		exitCode = 1
+		if ee, ok := err.(*exec.ExitError); ok {
+			exitCode = ee.ExitCode()
+		}
+	}
+	stdout := strings.TrimSpace(outBuf.String())
+	stderr := strings.TrimSpace(errBuf.String())
+	if err == nil {
+		if stdout != "" {
+			stdout += "\n"
+		}
+		stdout += fmt.Sprintf("✓ Built native executable: %s (via %s)", exePath, compilerUsed)
+	}
+	return map[string]any{
+		"ok":       err == nil,
+		"exitCode": exitCode,
+		"cwd":      workDir,
+		"exePath":  exePath,
+		"compiler": compilerUsed,
+		"stdout":   stdout,
+		"stderr":   stderr,
+		"error": func() string {
+			if err != nil {
+				return err.Error()
+			}
+			return ""
+		}(),
+	}
+}
+
 func cleanupChildren() {
 	runningProcsM.Lock()
 	defer runningProcsM.Unlock()
@@ -937,6 +1097,20 @@ func main() {
 			return
 		}
 		sendJSON(w, http.StatusOK, toggleWindowsStartup(req.Enable))
+	})
+
+	mux.HandleFunc("/api/pc/build-exe", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Filename   string `json:"filename"`
+			Content    string `json:"content"`
+			OutputName string `json:"outputName"`
+			Cwd        string `json:"cwd"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			sendJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Invalid JSON"})
+			return
+		}
+		sendJSON(w, http.StatusOK, buildNativeExe(req.Filename, req.Content, req.OutputName, req.Cwd))
 	})
 
 	// Cloud Gemini / Media / Status / Integrations API proxy (SSE-streaming safe!)

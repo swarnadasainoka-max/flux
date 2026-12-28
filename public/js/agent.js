@@ -1,5 +1,6 @@
 import {
   pcBridgeState,
+  pcBuildExe,
   pcExec,
   pcInstall,
   pcKeyboard,
@@ -36,11 +37,12 @@ You build REAL, production-quality apps in ANY programming language (Python, Rea
 
 CRITICAL ENGINEERING RULES:
 1. NEVER build broken or unstyled plain HTML! Whenever you create a web interface in the workspace, ALWAYS deliver complete, polished modern styling (either full inline <style> + <script> inside index.html OR write index.html + styles.css + app.js TOGETHER in the SAME turn in parallel!). Never leave an app with missing CSS or missing JS.
-2. MULTI-LANGUAGE CODING & EXECUTION: You can write, compile, and RUN Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash directly in the web app right now using write_file + run_code (which compiles and streams real stdout/stderr to the Terminal tab!). And when Local PC / Desktop App is connected, you can ALSO build full-stack & native projects directly on disk using pc_write_file, install packages via pc_install_package, start dev servers via pc_start_server, and display live localhost apps inside Preview using set_preview_url!
-3. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
-4. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever the user asks for logos, images, posters, videos, voiceovers, or music.
-5. PC Control & Games: Use pc_screenshot -> analyze -> pc_mouse / pc_keyboard (with holdMs for smooth game controls) when asked to automate desktop apps or play games.
-6. If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic production code.`;
+2. MULTI-LANGUAGE CODING, TERMINAL & .EXE BUILDING: You have a built-in Hybrid Terminal (run_terminal), Cloud Compiler (run_code), and Native .exe Builder (build_exe)! You can write, compile, and RUN Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash directly in the Terminal tab even in web mode — and when Local PC / Desktop App (FluxAI.exe) is connected, run_terminal and build_exe compile REAL native Windows .exe binaries (Go, C++, C, Python PyInstaller, Rust, C#, and HTML via built-in Windows csc.exe) right on disk!
+3. BUILT-IN MULTI-TAB BROWSER: Use browser_open to open ANY URL (live websites or localhost dev servers like http://127.0.0.1:3000) directly inside FLUX AI's Built-in Browser tab (with tabs + URL bar), and use browser_inspect to read/inspect web page content, titles, and links!
+4. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
+5. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever the user asks for logos, images, posters, videos, voiceovers, or music.
+6. PC Control & Games: Use pc_screenshot -> analyze -> pc_mouse / pc_keyboard (with holdMs for smooth game controls) when asked to automate desktop apps or play games.
+7. If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic production code.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant inside FLUX AI powered by Google Gemini. ${CREATOR_IDENTITY} Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
 
@@ -56,6 +58,10 @@ const TOOL_NAMESPACES = {
   delete_file: 'workspace/delete_file',
   search_files: 'workspace/search_files',
   run_code: 'workspace/run_code',
+  run_terminal: 'terminal/run_command',
+  build_exe: 'terminal/build_exe',
+  browser_open: 'browser/open_url',
+  browser_inspect: 'browser/inspect_page',
   generate_image: 'media/generate_image',
   generate_logo: 'media/generate_logo',
   generate_video: 'media/generate_video',
@@ -212,6 +218,58 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
           stdin: { type: 'string', description: 'Optional standard input string' }
         },
         required: ['language', 'code']
+      }
+    },
+    {
+      type: 'function',
+      name: 'run_terminal',
+      description: 'Run a terminal command inside FLUX AI Terminal tab (works in BOTH Web Cloud Terminal — ls, cat, python, g++, gcc, go, node, rustc, javac, curl, build-exe — AND Native Windows/Mac/Linux shell when FluxAI.exe Desktop App is connected).',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: 'Shell or build command to run (e.g. "g++ main.cpp -o app.exe", "python main.py", "go build -o app.exe .", "ls")' },
+          open_terminal: { type: 'boolean', description: 'If true, focuses the Terminal tab so the user sees live output' }
+        },
+        required: ['command']
+      }
+    },
+    {
+      type: 'function',
+      name: 'build_exe',
+      description: 'Compile a workspace source file (.go, .cpp, .c, .py, .rs, .cs, or .html) into a Windows .exe executable (native compilation via go/g++/gcc/pyinstaller/rustc/built-in Windows csc.exe when FluxAI.exe is connected, or cloud-verified build package in Web Mode).',
+      parameters: {
+        type: 'object',
+        properties: {
+          filename: { type: 'string', description: 'Workspace source filename to compile (e.g. main.cpp, app.py, main.go, app.cs, index.html)' },
+          output_name: { type: 'string', description: 'Desired output executable filename (e.g. my-app.exe)' }
+        },
+        required: ['filename']
+      }
+    },
+    {
+      type: 'function',
+      name: 'browser_open',
+      description: 'Open any URL (live website or http://127.0.0.1:<PORT> local dev server) inside FLUX AI\'s Built-in Multi-Tab Browser pane.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'URL to open (e.g. "https://example.com" or "http://127.0.0.1:3000")' },
+          title: { type: 'string', description: 'Optional tab title' },
+          new_tab: { type: 'boolean', description: 'Open in a fresh browser tab' }
+        },
+        required: ['url']
+      }
+    },
+    {
+      type: 'function',
+      name: 'browser_inspect',
+      description: 'Fetch and inspect a live web page (title, description, readable text, links, HTTP status) through FLUX AI\'s Built-in Browser engine.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'Public http:// or https:// URL to inspect' }
+        },
+        required: ['url']
       }
     }
   ];
@@ -677,6 +735,120 @@ async function executeTool(name, args = {}, assistantMsg = null) {
       };
     } catch (err) {
       return { ok: false, error: err?.message || 'Cloud code execution request failed.' };
+    }
+  }
+
+  if (name === 'run_terminal') {
+    const command = String(args.command || '').trim();
+    if (!command) return { ok: false, error: 'Command cannot be empty.' };
+    if (args.open_terminal !== false) {
+      emit('workspace:open-tab', 'terminal');
+    }
+    if (pcBridgeState.connected) {
+      return pcExec(command);
+    }
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.settings.apiKey?.trim()) headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+    try {
+      const res = await fetch('/api/terminal', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          command,
+          files: proj?.files || {},
+          projectName: proj?.name || 'workspace'
+        })
+      });
+      const data = await res.json();
+      pcBridgeState.terminalHistory.push({
+        time: Date.now(),
+        command,
+        cwd: `/flux/${proj?.name || 'workspace'}`,
+        stdout: data.stdout || '',
+        stderr: data.stderr || (data.ok ? '' : data.error || ''),
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1)
+      });
+      if (pcBridgeState.terminalHistory.length > 80) pcBridgeState.terminalHistory.shift();
+      emit('pc:terminal');
+      return {
+        ok: Boolean(data.ok),
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1),
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        engine: data.engine || 'FLUX Cloud Terminal'
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Terminal command failed.' };
+    }
+  }
+
+  if (name === 'build_exe') {
+    const filename = String(args.filename || proj?.activeFile || '').trim();
+    if (!filename) return { ok: false, error: 'Specify a source filename to build.' };
+    const content = proj?.files?.[filename] || '';
+    const outputName = String(args.output_name || `${filename.replace(/\.[^.]+$/, '')}.exe`).trim();
+    emit('workspace:open-tab', 'terminal');
+
+    if (pcBridgeState.connected) {
+      return pcBuildExe({ filename, content, outputName });
+    }
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.settings.apiKey?.trim()) headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+    try {
+      const res = await fetch('/api/terminal', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          command: `build-exe ${filename} -o ${outputName}`,
+          files: proj?.files || {},
+          projectName: proj?.name || 'workspace'
+        })
+      });
+      const data = await res.json();
+      pcBridgeState.terminalHistory.push({
+        time: Date.now(),
+        command: `build-exe ${filename} -o ${outputName}`,
+        cwd: `/flux/${proj?.name || 'workspace'}`,
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1)
+      });
+      emit('pc:terminal');
+      return {
+        ok: Boolean(data.ok),
+        filename,
+        outputName,
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        note: 'Verified in Cloud Terminal. Click the "Build .exe" button in the Code editor to download the Windows package, or open FluxAI.exe Desktop App to compile a native Windows .exe directly on disk.'
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Build request failed.' };
+    }
+  }
+
+  if (name === 'browser_open') {
+    const url = String(args.url || '').trim();
+    if (!url) return { ok: false, error: 'URL is required.' };
+    emit('browser:open', {
+      url,
+      title: String(args.title || ''),
+      newTab: Boolean(args.new_tab),
+      focusDrawer: true
+    });
+    return { ok: true, opened: url, tab: 'Browser' };
+  }
+
+  if (name === 'browser_inspect') {
+    const url = String(args.url || '').trim();
+    if (!url) return { ok: false, error: 'URL is required.' };
+    try {
+      const res = await fetch(`/api/browser?mode=inspect&url=${encodeURIComponent(url)}`);
+      const data = await res.json();
+      return data;
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to inspect web page.' };
     }
   }
 

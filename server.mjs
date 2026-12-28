@@ -9,6 +9,8 @@ import integrationsHandler from './api/integrations.js';
 import mediaHandler from './api/media.js';
 import runHandler from './api/run.js';
 import authHandler from './api/auth.js';
+import browserHandler from './api/browser.js';
+import terminalHandler from './api/terminal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -70,6 +72,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/run') {
       return await runHandler(req, res);
+    }
+    if (pathname === '/api/browser') {
+      return await browserHandler(req, res);
+    }
+    if (pathname === '/api/terminal') {
+      return await terminalHandler(req, res);
     }
     if (pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
       if (pathname === '/api/auth/google') req.url = '/api/auth?action=login';
