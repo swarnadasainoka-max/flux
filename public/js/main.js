@@ -1,5 +1,6 @@
 import { initAdminPanel } from './admin.js';
 import { resolveToolApproval, runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
+import { initGoogleAuth } from './auth.js';
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
@@ -358,6 +359,70 @@ function bootstrap() {
   };
 
   const adminCtrl = initAdminPanel({ showToast });
+  initGoogleAuth({ showToast, openModal, closeModal });
+
+  const EXT_TO_LANG = {
+    py: 'python',
+    cpp: 'cpp',
+    cc: 'cpp',
+    cxx: 'cpp',
+    c: 'c',
+    java: 'java',
+    go: 'go',
+    rs: 'rust',
+    js: 'javascript',
+    mjs: 'javascript',
+    ts: 'typescript',
+    php: 'php',
+    rb: 'ruby',
+    cs: 'csharp',
+    sh: 'bash'
+  };
+
+  document.getElementById('btnRunCode')?.addEventListener('click', async () => {
+    const proj = getActiveProject();
+    const activePath = proj?.activeFile || '';
+    const code = activePath && proj?.files ? proj.files[activePath] : '';
+    if (!activePath || !code) {
+      showToast('Open a Python, C++, JS, Go, Rust, or Java file in the editor first.', 'error');
+      return;
+    }
+    const ext = activePath.split('.').pop().toLowerCase();
+    if (ext === 'html' || ext === 'htm') {
+      drawerCtrl.openWorkspaceTab('preview');
+      previewCtrl.refreshNow();
+      return;
+    }
+    const language = EXT_TO_LANG[ext];
+    if (!language) {
+      showToast(`Cannot directly execute .${ext} files here. Open Terminal or connect FluxAI.exe.`, 'info');
+      return;
+    }
+
+    drawerCtrl.openWorkspaceTab('terminal');
+    showToast(`Running ${activePath} (${language})...`, 'info');
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.settings.apiKey?.trim()) headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+      const res = await fetch('/api/run', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ language, code })
+      });
+      const data = await res.json();
+      pcBridgeState.terminalHistory.push({
+        time: Date.now(),
+        command: `run ${activePath} (${data.engine || language})`,
+        cwd: proj.name,
+        stdout: data.stdout || (data.ok ? '(completed with no output)' : ''),
+        stderr: data.stderr || (data.ok ? '' : data.error || 'Execution failed'),
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1)
+      });
+      emit('pc:terminal', pcBridgeState.terminalHistory);
+    } catch (err) {
+      showToast(`Execution error: ${err?.message || 'Network error'}`, 'error');
+    }
+  });
 
   const exportZipNow = () => {
     const proj = getActiveProject();
@@ -1248,7 +1313,7 @@ function bootstrap() {
       previewCtrl.refreshNow();
       showToast('Workspace saved & preview refreshed', 'success');
     } else if (e.key === 'Escape') {
-      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'pcBridgeModal', 'searchModal', 'adminModal'].forEach(closeModal);
+      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'pcBridgeModal', 'searchModal', 'adminModal', 'authModal'].forEach(closeModal);
       closeAllPopovers();
     }
   });

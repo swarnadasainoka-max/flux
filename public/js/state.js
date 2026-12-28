@@ -101,7 +101,8 @@ function loadSettings() {
     theme: 'dark',
     customSystemPrompt: '',
     maxAgentSteps: 10,
-    adminPinHash: ''
+    adminPinHash: '',
+    googleClientId: ''
   };
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);

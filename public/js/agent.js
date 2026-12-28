@@ -36,7 +36,7 @@ You build REAL, production-quality apps in ANY programming language (Python, Rea
 
 CRITICAL ENGINEERING RULES:
 1. NEVER build broken or unstyled plain HTML! Whenever you create a web interface in the workspace, ALWAYS deliver complete, polished modern styling (either full inline <style> + <script> inside index.html OR write index.html + styles.css + app.js TOGETHER in the SAME turn in parallel!). Never leave an app with missing CSS or missing JS.
-2. DO NOT restrict yourself to plain HTML when the user's PC / Desktop App is connected! When Local PC / Desktop App is connected, you can build REAL full-stack & native projects in Python (Flask/FastAPI/Streamlit/Tkinter/PyGame), React/Vite/Next.js, Node.js/Express, Go, Rust, Java, C/C++, C# directly on the user's disk using pc_write_file, install packages/runtimes via pc_install_package (winget/npm/pip/cargo/go/dotnet), start dev servers via pc_start_server, and display the live app inside Preview using set_preview_url!
+2. MULTI-LANGUAGE CODING & EXECUTION: You can write, compile, and RUN Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash directly in the web app right now using write_file + run_code (which compiles and streams real stdout/stderr to the Terminal tab!). And when Local PC / Desktop App is connected, you can ALSO build full-stack & native projects directly on disk using pc_write_file, install packages via pc_install_package, start dev servers via pc_start_server, and display live localhost apps inside Preview using set_preview_url!
 3. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
 4. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever the user asks for logos, images, posters, videos, voiceovers, or music.
 5. PC Control & Games: Use pc_screenshot -> analyze -> pc_mouse / pc_keyboard (with holdMs for smooth game controls) when asked to automate desktop apps or play games.
@@ -55,6 +55,7 @@ const TOOL_NAMESPACES = {
   patch_file: 'workspace/patch_file',
   delete_file: 'workspace/delete_file',
   search_files: 'workspace/search_files',
+  run_code: 'workspace/run_code',
   generate_image: 'media/generate_image',
   generate_logo: 'media/generate_logo',
   generate_video: 'media/generate_video',
@@ -193,6 +194,24 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
           path: { type: 'string', description: 'Relative file path to delete' }
         },
         required: ['path']
+      }
+    },
+    {
+      type: 'function',
+      name: 'run_code',
+      description: 'Compile and execute code in ANY language (python, cpp, c, java, go, rust, javascript, typescript, php, ruby, csharp, bash) directly in the FLUX AI Cloud Compiler sandbox and print real stdout/stderr to the Terminal tab.',
+      parameters: {
+        type: 'object',
+        properties: {
+          language: {
+            type: 'string',
+            enum: ['python', 'cpp', 'c', 'java', 'go', 'rust', 'javascript', 'typescript', 'php', 'ruby', 'csharp', 'bash'],
+            description: 'Programming language to compile & run'
+          },
+          code: { type: 'string', description: 'Complete source code to compile and execute' },
+          stdin: { type: 'string', description: 'Optional standard input string' }
+        },
+        required: ['language', 'code']
       }
     }
   ];
@@ -621,6 +640,46 @@ async function executeTool(name, args = {}, assistantMsg = null) {
     return { ok: true, query: args.query, matches: matches.slice(0, 40) };
   }
 
+  if (name === 'run_code') {
+    const language = String(args.language || 'python').trim().toLowerCase();
+    const code = String(args.code || '');
+    const stdin = String(args.stdin || '');
+    if (!code.trim()) return { ok: false, error: 'Code cannot be empty.' };
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.settings.apiKey?.trim()) {
+      headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
+    }
+    try {
+      const res = await fetch('/api/run', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ language, code, stdin })
+      });
+      const data = await res.json();
+      pcBridgeState.terminalHistory.push({
+        command: `run (${data.language || language}) · ${data.engine || 'Cloud Runner'}`,
+        stdout: data.stdout || (data.ok ? '(completed with no output)' : ''),
+        stderr: data.stderr || (!data.ok ? data.error || 'Execution failed' : '')
+      });
+      if (pcBridgeState.terminalHistory.length > 80) {
+        pcBridgeState.terminalHistory.shift();
+      }
+      emit('pc:terminal');
+      return {
+        ok: Boolean(data.ok),
+        language: data.language || language,
+        exitCode: data.exitCode ?? (data.ok ? 0 : 1),
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        engine: data.engine || 'Cloud Runner',
+        error: data.error
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Cloud code execution request failed.' };
+    }
+  }
+
   // Creative Media Studio Tools (Images, Logos, Video, Voiceover, Music)
   if (
     ['generate_image', 'generate_logo', 'generate_video', 'generate_audio', 'generate_music'].includes(name)
@@ -888,12 +947,34 @@ async function streamInteraction({ payload, signal, onEvent }) {
     headers['X-Gemini-Api-Key'] = state.settings.apiKey.trim();
   }
 
-  const response = await fetch('/api/gemini', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    signal
-  });
+  let response;
+  let lastFetchErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const reqPayload = attempt === 0
+        ? payload
+        : { ...payload, previous_interaction_id: undefined };
+      response = await fetch('/api/gemini', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(reqPayload),
+        signal
+      });
+      lastFetchErr = null;
+      break;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      lastFetchErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+  }
+  if (lastFetchErr || !response) {
+    throw new Error(
+      `Connection interrupted (${lastFetchErr?.message || 'Network error'}). Please check your internet and retry.`
+    );
+  }
 
   if (!response.ok) {
     let msg = `Gemini API error (${response.status})`;

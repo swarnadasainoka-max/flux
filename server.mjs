@@ -7,6 +7,8 @@ import geminiHandler from './api/gemini.js';
 import healthHandler from './api/health.js';
 import integrationsHandler from './api/integrations.js';
 import mediaHandler from './api/media.js';
+import runHandler from './api/run.js';
+import authHandler from './api/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -65,6 +67,16 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/media') {
       return await mediaHandler(req, res);
+    }
+    if (pathname === '/api/run') {
+      return await runHandler(req, res);
+    }
+    if (pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
+      if (pathname === '/api/auth/google') req.url = '/api/auth?action=login';
+      else if (pathname === '/api/auth/callback') req.url = `/api/auth?action=callback&${url.searchParams.toString()}`;
+      else if (pathname === '/api/auth/me') req.url = '/api/auth?action=me';
+      else if (pathname === '/api/auth/logout') req.url = '/api/auth?action=logout';
+      return await authHandler(req, res);
     }
 
     const safePath = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
