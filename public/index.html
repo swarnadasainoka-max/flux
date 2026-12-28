@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aether IDE — Agentic AI Coding Workspace</title>
-  <meta name="description" content="Aether IDE is an agentic AI coding workspace powered by Google Gemini Interactions API with multi-file editing, live preview, console diagnostics, and project export." />
+  <title>Flux — AI Coding Workspace</title>
+  <meta name="description" content="Flux is an agentic AI coding workspace powered by Google Gemini Interactions API with multi-project conversations, live code editing, and instant preview." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,307 +12,454 @@
   <link rel="stylesheet" href="/styles/main.css" />
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <!-- Top Command Bar -->
-    <header class="topbar" role="banner">
-      <div class="topbar-left">
-        <div class="brand">
-          <img src="/favicon.svg" alt="Aether IDE logo" class="brand-logo" width="24" height="24" />
-          <h1 class="brand-title">Aether IDE</h1>
-        </div>
-
-        <span class="topbar-divider" aria-hidden="true"></span>
-
-        <div class="project-switcher">
-          <select id="projectSelect" class="project-select" aria-label="Active workspace project"></select>
-          <button id="btnNewProject" class="icon-btn" title="New project from template" aria-label="New project">
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
-          </button>
-          <button id="btnRenameProject" class="icon-btn" title="Rename current project" aria-label="Rename project">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L6.2 12l-3 .8.8-3 7.3-7.1Z"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="topbar-center">
-        <div class="segmented-control" role="tablist" aria-label="Workspace layout">
-          <button id="modeSplit" class="seg-btn active" data-layout="split" role="tab" aria-selected="true">Split</button>
-          <button id="modeCode" class="seg-btn" data-layout="code" role="tab" aria-selected="false">Code</button>
-          <button id="modePreview" class="seg-btn" data-layout="preview" role="tab" aria-selected="false">Preview</button>
-        </div>
-      </div>
-
-      <div class="topbar-right">
-        <button id="btnApiStatus" class="status-pill status-missing" title="Configure Gemini API Key">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="apiStatusLabel">Add Gemini Key</span>
+  <div id="app" class="flux-shell">
+    <!-- Global Outer Top Chrome Bar -->
+    <header class="chrome-bar" role="banner">
+      <div class="chrome-left">
+        <button id="btnBrandMenu" class="brand-trigger" title="Flux Workspace">
+          <svg class="brand-glyph" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+            <path d="M5 20C7.2 12.6 9.5 4 12 4C14.5 4 16.8 12.6 19 20C17.2 18.4 15 15.8 12 15.8C9 15.8 6.8 18.4 5 20Z" fill="currentColor"/>
+          </svg>
+          <svg class="chevron-xs" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
         </button>
 
-        <div class="export-menu-wrap">
-          <button id="btnExportMenu" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="false">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10"/></svg>
-            <span>Export</span>
+        <button id="btnToggleSidebar" class="chrome-icon-btn active" title="Toggle sidebar (⌘B)" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+        </button>
+
+        <button id="btnNavBack" class="chrome-icon-btn" title="Previous conversation" aria-label="Back" disabled>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 8H3.5m0 0 3.2-3.2M3.5 8l3.2 3.2"/></svg>
+        </button>
+
+        <button id="btnNavForward" class="chrome-icon-btn" title="Next conversation" aria-label="Forward" disabled>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h7m0 0L9.3 4.8M12.5 8l-3.2 3.2"/></svg>
+        </button>
+
+        <button id="btnQuickSearch" class="chrome-icon-btn" title="Search conversations & files (⌘K)" aria-label="Search">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.6 10.6 3 3"/></svg>
+        </button>
+      </div>
+
+      <div class="chrome-right">
+        <button id="btnApiStatus" class="api-dot-btn" title="Gemini API status">
+          <span class="api-dot" aria-hidden="true"></span>
+          <span id="apiStatusLabel">Flux</span>
+        </button>
+
+        <div class="menu-anchor">
+          <button id="btnMoreMenu" class="chrome-icon-btn" title="Workspace actions" aria-label="More options" aria-haspopup="menu">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><circle cx="8" cy="3.5" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="8" cy="12.5" r="1.15"/></svg>
           </button>
-          <div id="exportDropdown" class="dropdown-menu hidden" role="menu">
-            <button id="btnExportZip" class="dropdown-item" role="menuitem">Download Project (.zip)</button>
-            <button id="btnExportHtml" class="dropdown-item" role="menuitem">Export Single File (.html)</button>
-            <button id="btnExportJson" class="dropdown-item" role="menuitem">Export Workspace Backup (.json)</button>
+          <div id="moreDropdown" class="popover-menu right hidden" role="menu">
+            <button id="btnExportZip" class="popover-item" role="menuitem">Download Project (.zip)</button>
+            <button id="btnExportHtml" class="popover-item" role="menuitem">Export Single File (.html)</button>
+            <button id="btnExportJson" class="popover-item" role="menuitem">Export Workspace Backup (.json)</button>
+            <div class="popover-sep"></div>
+            <button id="btnMenuRenameProject" class="popover-item" role="menuitem">Rename Active Project</button>
+            <button id="btnMenuToggleTheme" class="popover-item" role="menuitem">Switch Light / Dark Theme</button>
           </div>
         </div>
 
-        <button id="btnThemeToggle" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme">
-          <svg id="themeIconSun" class="hidden" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>
-          <svg id="themeIconMoon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>
-        </button>
-
-        <button id="btnOpenSettings" class="icon-btn" title="Settings & Gemini API Key" aria-label="Settings">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M13.1 9.6a1.1 1.1 0 0 0 .2 1.2l.1.1a1.3 1.3 0 1 1-1.9 1.9l-.1-.1a1.1 1.1 0 0 0-1.2-.2 1.1 1.1 0 0 0-.7 1v.2a1.3 1.3 0 1 1-2.7 0v-.1a1.1 1.1 0 0 0-.7-1 1.1 1.1 0 0 0-1.2.2l-.1.1a1.3 1.3 0 1 1-1.9-1.9l.1-.1a1.1 1.1 0 0 0 .2-1.2 1.1 1.1 0 0 0-1-.7h-.2a1.3 1.3 0 1 1 0-2.7h.1a1.1 1.1 0 0 0 1-.7 1.1 1.1 0 0 0-.2-1.2l-.1-.1a1.3 1.3 0 1 1 1.9-1.9l.1.1a1.1 1.1 0 0 0 1.2.2h.1a1.1 1.1 0 0 0 .6-1v-.2a1.3 1.3 0 1 1 2.7 0v.1a1.1 1.1 0 0 0 .7 1 1.1 1.1 0 0 0 1.2-.2l.1-.1a1.3 1.3 0 1 1 1.9 1.9l-.1.1a1.1 1.1 0 0 0-.2 1.2v.1a1.1 1.1 0 0 0 1 .6h.2a1.3 1.3 0 1 1 0 2.7h-.1a1.1 1.1 0 0 0-1 .7Z"/></svg>
+        <button id="btnToggleWorkspace" class="chrome-icon-btn" title="Toggle Code & Live Preview panel (⌘J)" aria-label="Toggle workspace drawer">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10.5 2.5v11"/></svg>
+          <span id="workspaceUpdateDot" class="drawer-badge-dot hidden"></span>
         </button>
       </div>
     </header>
 
-    <!-- Main 3-Pane Workspace -->
-    <main id="workspaceGrid" class="workspace-main layout-split">
-      <!-- Left Pane: Aether AI Agent -->
-      <aside id="agentPane" class="pane agent-pane" aria-label="Aether AI Agent">
-        <div class="pane-header">
-          <div class="pane-header-left">
-            <span class="pane-label">Agent</span>
-            <select id="modelSelect" class="model-select" aria-label="Gemini Model">
-              <option value="gemini-helium">Gemini Helium</option>
-              <option value="gemini-4-neon">Gemini 4 Neon</option>
-              <option value="gemini-4-carbon">Gemini 4 Carbon</option>
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
-            </select>
-          </div>
-          <div class="pane-header-right">
-            <button id="btnNewChat" class="icon-btn" title="Start new conversation" aria-label="New chat">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8.5v3.2a1.3 1.3 0 0 1-1.3 1.3H4.3A1.3 1.3 0 0 1 3 11.7V4.3A1.3 1.3 0 0 1 4.3 3h3.2M10.8 2.8l2.4 2.4L7.7 10.7H5.3V8.3l5.5-5.5Z"/></svg>
+    <!-- Main Body: Left Sidebar + Rounded Obsidian Stage + Optional Right Workspace Drawer -->
+    <div class="flux-body">
+      <!-- Left Navigation Sidebar -->
+      <aside id="leftSidebar" class="left-sidebar" aria-label="Conversations and projects">
+        <div class="sidebar-top-actions">
+          <button id="btnNewConversation" class="new-conv-btn">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            <span>New Conversation</span>
+          </button>
+
+          <nav class="sidebar-nav" aria-label="Tools">
+            <button id="btnOpenAutomations" class="nav-row">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3.2l2.1 1.3"/></svg>
+              <span>Automations</span>
             </button>
-          </div>
+            <button id="btnOpenPlugins" class="nav-row">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9.2v4.1M9.2 11.25h4.1"/></svg>
+              <span>Plugins</span>
+            </button>
+          </nav>
         </div>
 
-        <div id="chatMessages" class="chat-timeline" role="log" aria-live="polite"></div>
-
-        <div class="composer-wrap">
-          <div class="composer-meta">
-            <span id="activeFileContextChip" class="context-chip" title="Active editor file included in agent context">
-              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 2.5h5.2L12.5 5.8v7.7H4V2.5Z"/><path d="M9 2.5V6h3.5"/></svg>
-              <span id="contextFileName">index.html</span>
-            </span>
-            <label class="toggle-chip" title="Allow Gemini to ground answers with live Google Search">
-              <input type="checkbox" id="toggleSearchGrounding" />
-              <span>Web Search</span>
-            </label>
+        <div class="projects-section">
+          <div class="projects-header">
+            <span>Projects</span>
+            <button id="btnNewProject" class="chrome-icon-btn icon-xs" title="Create new project" aria-label="Create project">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 5h11M4.5 8h7M6.5 11h3"/></svg>
+            </button>
           </div>
+          <div id="projectsTree" class="projects-tree" role="tree"></div>
+        </div>
 
-          <form id="chatForm" class="composer-box">
-            <textarea
-              id="chatInput"
-              class="composer-input"
-              rows="2"
-              placeholder="Ask Aether to build a feature, edit files, or fix errors..."
-              aria-label="Message to Aether Agent"
-            ></textarea>
-            <div class="composer-actions">
-              <span class="composer-hint">Enter to send · Shift+Enter newline</span>
-              <div class="composer-btns">
-                <button id="btnStopAgent" type="button" class="btn btn-danger btn-xs hidden">Stop</button>
-                <button id="btnSendPrompt" type="submit" class="btn btn-primary btn-xs">
-                  <span>Run</span>
-                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
-                </button>
-              </div>
-            </div>
-          </form>
+        <div class="sidebar-footer">
+          <button id="btnOpenSettings" class="nav-row">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M13.1 9.6a1.1 1.1 0 0 0 .2 1.2l.1.1a1.3 1.3 0 1 1-1.9 1.9l-.1-.1a1.1 1.1 0 0 0-1.2-.2 1.1 1.1 0 0 0-.7 1v.2a1.3 1.3 0 1 1-2.7 0v-.1a1.1 1.1 0 0 0-.7-1 1.1 1.1 0 0 0-1.2.2l-.1.1a1.3 1.3 0 1 1-1.9-1.9l.1-.1a1.1 1.1 0 0 0 .2-1.2 1.1 1.1 0 0 0-1-.7h-.2a1.3 1.3 0 1 1 0-2.7h.1a1.1 1.1 0 0 0 1-.7 1.1 1.1 0 0 0-.2-1.2l-.1-.1a1.3 1.3 0 1 1 1.9-1.9l.1.1a1.1 1.1 0 0 0 1.2.2h.1a1.1 1.1 0 0 0 .6-1v-.2a1.3 1.3 0 1 1 2.7 0v.1a1.1 1.1 0 0 0 .7 1 1.1 1.1 0 0 0 1.2-.2l.1-.1a1.3 1.3 0 1 1 1.9 1.9l-.1.1a1.1 1.1 0 0 0-.2 1.2v.1a1.1 1.1 0 0 0 1 .6h.2a1.3 1.3 0 1 1 0 2.7h-.1a1.1 1.1 0 0 0-1 .7Z"/></svg>
+            <span>Settings</span>
+          </button>
         </div>
       </aside>
 
-      <!-- Drag Resizer 1 -->
-      <div class="resizer" id="resizerLeft" data-resize="left" role="separator" aria-orientation="vertical" aria-label="Resize agent panel"></div>
-
-      <!-- Center Pane: File Explorer + Code Editor -->
-      <section id="editorPane" class="pane editor-pane" aria-label="Code Editor">
-        <div class="editor-layout">
-          <!-- File Tree Sidebar -->
-          <div id="fileExplorer" class="file-explorer">
-            <div class="explorer-header">
-              <span class="pane-label">Files</span>
-              <div class="explorer-actions">
-                <button id="btnNewFile" class="icon-btn icon-btn-sm" title="Create new file" aria-label="New file">
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
-                </button>
-                <label class="icon-btn icon-btn-sm" title="Import local file" aria-label="Import file">
-                  <input type="file" id="fileUploadInput" class="sr-only" multiple />
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V3m0 0L5.2 5.8M8 3l2.8 2.8M3 12.5h10"/></svg>
-                </label>
-              </div>
+      <!-- Rounded Main Stage Container (Conversation + Optional Slide-Out Right Workspace) -->
+      <main class="main-stage-frame" id="mainStageFrame">
+        <!-- Conversation Surface -->
+        <section class="chat-surface" id="chatSurface" aria-label="Flux Conversation">
+          <!-- Welcome Hero (Shown on New Conversation) -->
+          <div id="welcomeHero" class="welcome-hero">
+            <div class="welcome-center">
+              <svg class="welcome-emblem" viewBox="0 0 80 80" width="68" height="68" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="heroArchGrad" x1="40" y1="14" x2="40" y2="68" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.34"/>
+                    <stop offset="55%" stop-color="currentColor" stop-opacity="0.18"/>
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.06"/>
+                  </linearGradient>
+                </defs>
+                <path d="M18 66C24.5 44.5 31.2 14 40 14C48.8 14 55.5 44.5 62 66C56.8 61.5 49.8 53.5 40 53.5C30.2 53.5 23.2 61.5 18 66Z" fill="url(#heroArchGrad)"/>
+              </svg>
+              <h1 id="welcomeHeadline" class="welcome-headline">Welcome back, JETHA. Where should we pick up?</h1>
             </div>
-            <div id="fileTree" class="file-tree" role="tree" aria-label="Project files"></div>
           </div>
 
-          <!-- Editor Main Area -->
-          <div class="editor-stage">
-            <div class="editor-tabs-bar">
-              <button id="btnToggleExplorer" class="icon-btn icon-btn-sm" title="Toggle file explorer" aria-label="Toggle file explorer">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
-              </button>
-              <div id="editorTabs" class="editor-tabs" role="tablist"></div>
-              <div class="editor-tab-actions">
-                <button id="btnCopyCode" class="icon-btn icon-btn-sm" title="Copy file contents" aria-label="Copy code">
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5"/></svg>
-                </button>
-                <button id="btnWrapToggle" class="icon-btn icon-btn-sm" title="Toggle word wrap" aria-label="Toggle word wrap">
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h8.5a2 2 0 1 1 0 4H8m0 0 1.8-1.8M8 12l1.8 1.8M2.5 12H5"/></svg>
+          <!-- Active Chat Timeline (Shown when conversation has messages) -->
+          <div id="chatTimeline" class="chat-timeline hidden" role="log" aria-live="polite"></div>
+
+          <!-- Antigravity-Style Floating Composer Dock -->
+          <div class="composer-dock-wrap">
+            <div class="composer-shell">
+              <!-- Context Meta Bar (Remote / Project / Branch) -->
+              <div class="composer-context-bar">
+                <div class="menu-anchor">
+                  <button type="button" id="btnEnvPicker" class="context-meta-btn">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h7.2a2.6 2.6 0 0 0 .4-5.17A3.8 3.8 0 0 0 4.8 5.6 2.8 2.8 0 0 0 4.5 12Z"/></svg>
+                    <span id="envModeLabel">Remote</span>
+                    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+                  </button>
+                  <div id="envDropdown" class="popover-menu up hidden">
+                    <button type="button" class="popover-item" data-env-mode="Remote">
+                      <strong>Remote</strong> — Autonomous Workspace Agent
+                    </button>
+                    <button type="button" class="popover-item" data-env-mode="Chat">
+                      <strong>Chat</strong> — Fast Conversational Assistant
+                    </button>
+                  </div>
+                </div>
+
+                <div class="menu-anchor">
+                  <button type="button" id="btnComposerProject" class="context-meta-btn">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h7.2a2.6 2.6 0 0 0 .4-5.17A3.8 3.8 0 0 0 4.8 5.6 2.8 2.8 0 0 0 4.5 12Z"/></svg>
+                    <span id="composerProjectLabel">Flux</span>
+                    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+                  </button>
+                  <div id="composerProjectDropdown" class="popover-menu up hidden"></div>
+                </div>
+
+                <button type="button" id="btnComposerBranch" class="context-meta-btn" title="Open workspace files & live preview">
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4.5" cy="3.8" r="1.4"/><circle cx="4.5" cy="12.2" r="1.4"/><circle cx="11.5" cy="6.2" r="1.4"/><path d="M4.5 5.2v5.6M11.5 7.6c0 2.3-2 2.8-7 2.8"/></svg>
+                  <span id="composerBranchLabel">main</span>
+                  <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
                 </button>
               </div>
-            </div>
 
-            <div class="code-surface" id="codeSurface">
-              <div id="lineNumbers" class="line-numbers" aria-hidden="true">1</div>
-              <div class="code-layers">
-                <pre id="codeHighlight" class="code-highlight" aria-hidden="true"><code id="codeHighlightInner"></code></pre>
+              <!-- Inner Floating Input Card -->
+              <form id="chatForm" class="composer-card">
+                <!-- Autocomplete Popover for @ mentions and / actions -->
+                <div id="composerSuggestions" class="suggestions-popover hidden" role="listbox"></div>
+
+                <!-- Attached Context Chips -->
+                <div id="attachedContextRow" class="attached-chips hidden"></div>
+
                 <textarea
-                  id="codeEditor"
-                  class="code-textarea"
-                  spellcheck="false"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  aria-label="Code editor"
+                  id="chatInput"
+                  class="composer-textarea"
+                  rows="1"
+                  placeholder="Ask anything, @ to mention, / for actions"
+                  aria-label="Message Flux"
                 ></textarea>
+
+                <div class="composer-toolbar">
+                  <div class="composer-toolbar-left">
+                    <label class="composer-tool-btn" title="Attach or import local file into workspace" aria-label="Attach file">
+                      <input type="file" id="composerFileUpload" class="sr-only" multiple />
+                      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                    </label>
+
+                    <div class="menu-anchor">
+                      <button type="button" id="btnModelPicker" class="model-picker-btn">
+                        <svg class="sparkle-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                          <path d="M8 1.4 9.7 6.3 14.6 8 9.7 9.7 8 14.6 6.3 9.7 1.4 8 6.3 6.3 8 1.4Z" fill="url(#sparkGrad)"/>
+                          <defs>
+                            <linearGradient id="sparkGrad" x1="2" y1="2" x2="14" y2="14" gradientUnits="userSpaceOnUse">
+                              <stop stop-color="#38BDF8"/>
+                              <stop offset="0.55" stop-color="#10B981"/>
+                              <stop offset="1" stop-color="#F59E0B"/>
+                            </linearGradient>
+                          </defs>
+                        </svg>
+                        <span id="modelPickerName" class="model-name">Gemini Helium</span>
+                        <span id="modelPickerEffort" class="model-effort">High</span>
+                        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+                      </button>
+
+                      <div id="modelDropdown" class="popover-menu up wide hidden">
+                        <div class="popover-heading">Model</div>
+                        <button type="button" class="popover-item" data-model="gemini-helium">
+                          <span>Gemini Helium</span><small>Fast Default</small>
+                        </button>
+                        <button type="button" class="popover-item" data-model="gemini-4-neon">
+                          <span>Gemini 4 Neon</span><small>Frontier Fast</small>
+                        </button>
+                        <button type="button" class="popover-item" data-model="gemini-4-carbon">
+                          <span>Gemini 4 Carbon</span><small>Deep Reasoning</small>
+                        </button>
+                        <button type="button" class="popover-item" data-model="gemini-3.5-flash-lite">
+                          <span>Gemini 3.5 Flash-Lite</span><small>Ultra Fast</small>
+                        </button>
+                        <div class="popover-sep"></div>
+                        <div class="popover-heading">Thinking Effort</div>
+                        <div class="effort-row">
+                          <button type="button" class="effort-chip" data-effort="high">High</button>
+                          <button type="button" class="effort-chip" data-effort="medium">Medium</button>
+                          <button type="button" class="effort-chip" data-effort="low">Low</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="composer-toolbar-right">
+                    <div class="menu-anchor">
+                      <button type="button" id="btnExecutionMode" class="mode-picker-btn">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2 13 4.2v3.6c0 3-2.1 5.2-5 6.2-2.9-1-5-3.2-5-6.2V4.2L8 2Z"/><path d="M8 5.2v3.2M8 10.6h.01"/></svg>
+                        <span id="execModeLabel">Turbo</span>
+                        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+                      </button>
+
+                      <div id="execModeDropdown" class="popover-menu up right wide hidden">
+                        <div class="popover-heading">Execution Policy</div>
+                        <button type="button" class="popover-item" data-exec="Turbo">
+                          <span>Turbo</span><small>Auto-edit files &amp; open preview</small>
+                        </button>
+                        <button type="button" class="popover-item" data-exec="Balanced">
+                          <span>Balanced</span><small>Edit files silently in workspace</small>
+                        </button>
+                        <button type="button" class="popover-item" data-exec="Plan">
+                          <span>Plan Only</span><small>Explain approach before edits</small>
+                        </button>
+                        <div class="popover-sep"></div>
+                        <label class="popover-toggle-row">
+                          <input type="checkbox" id="toggleSearchGrounding" />
+                          <span>Live Google Search Grounding</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <button type="button" id="btnVoiceInput" class="composer-tool-btn" title="Voice input" aria-label="Voice dictation">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="6" y="2.2" width="4" height="7" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2"/></svg>
+                    </button>
+
+                    <button type="button" id="btnStopAgent" class="send-circle-btn stop hidden" title="Stop generation" aria-label="Stop">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3.5" width="9" height="9" rx="1.8"/></svg>
+                    </button>
+
+                    <button type="submit" id="btnSendPrompt" class="send-circle-btn" title="Send message" aria-label="Send">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h9M8.8 4.2 12.6 8l-3.8 3.8"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resizer between Chat & Right Workspace Drawer -->
+        <div id="drawerResizer" class="drawer-resizer hidden" role="separator" aria-orientation="vertical"></div>
+
+        <!-- Slide-Out Right Workspace Drawer (Preview + Code Editor + Console) -->
+        <aside id="workspaceDrawer" class="workspace-drawer hidden" aria-label="Flux Workspace Drawer">
+          <div class="drawer-header">
+            <div class="drawer-tabs" role="tablist">
+              <button class="drawer-tab active" data-drawer-tab="preview" role="tab" aria-selected="true">Preview</button>
+              <button class="drawer-tab" data-drawer-tab="code" role="tab" aria-selected="false">Code</button>
+              <button class="drawer-tab" data-drawer-tab="split" role="tab" aria-selected="false">Split</button>
+            </div>
+
+            <div class="drawer-actions">
+              <div class="viewport-group" id="viewportControls" role="group" aria-label="Viewport size">
+                <button class="chrome-icon-btn icon-xs active" data-viewport="desktop" title="Desktop">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 13.5h5M8 11.2v2.3"/></svg>
+                </button>
+                <button class="chrome-icon-btn icon-xs" data-viewport="tablet" title="Tablet">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.2" y="1.8" width="9.6" height="12.4" rx="1.3"/></svg>
+                </button>
+                <button class="chrome-icon-btn icon-xs" data-viewport="mobile" title="Mobile">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.3"/></svg>
+                </button>
+              </div>
+              <button id="btnReloadPreview" class="chrome-icon-btn icon-xs" title="Reload preview" aria-label="Reload preview">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button id="btnOpenExternalPreview" class="chrome-icon-btn icon-xs" title="Open in new tab" aria-label="Open in new tab">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3"/></svg>
+              </button>
+              <button id="btnToggleConsole" class="console-pill-btn" title="Toggle console">
+                <span>Console</span>
+                <span id="consoleBadge" class="console-badge hidden">0</span>
+              </button>
+              <button id="btnCloseDrawer" class="chrome-icon-btn icon-xs" title="Close workspace drawer" aria-label="Close drawer">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="drawerBody" class="drawer-body mode-preview">
+            <!-- Code Panel inside Drawer -->
+            <div id="drawerCodePane" class="drawer-code-pane">
+              <div class="editor-layout">
+                <div id="fileExplorer" class="file-explorer">
+                  <div class="explorer-header">
+                    <span class="mini-label">Files</span>
+                    <div class="explorer-actions">
+                      <button id="btnNewFile" class="chrome-icon-btn icon-xs" title="New file">
+                        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                      </button>
+                      <label class="chrome-icon-btn icon-xs" title="Import file">
+                        <input type="file" id="fileUploadInput" class="sr-only" multiple />
+                        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 10.5V3m0 0L5.2 5.8M8 3l2.8 2.8M3 12.5h10"/></svg>
+                      </label>
+                    </div>
+                  </div>
+                  <div id="fileTree" class="file-tree" role="tree"></div>
+                </div>
+
+                <div class="editor-stage">
+                  <div class="editor-tabs-bar">
+                    <button id="btnToggleExplorer" class="chrome-icon-btn icon-xs active" title="Toggle files">
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
+                    </button>
+                    <div id="editorTabs" class="editor-tabs" role="tablist"></div>
+                    <div class="editor-tab-actions">
+                      <button id="btnCopyCode" class="chrome-icon-btn icon-xs" title="Copy code">
+                        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5"/></svg>
+                      </button>
+                      <button id="btnWrapToggle" class="chrome-icon-btn icon-xs" title="Word wrap">
+                        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h8.5a2 2 0 1 1 0 4H8M2.5 12H5"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="code-surface" id="codeSurface">
+                    <div id="lineNumbers" class="line-numbers" aria-hidden="true">1</div>
+                    <div class="code-layers">
+                      <pre id="codeHighlight" class="code-highlight" aria-hidden="true"><code id="codeHighlightInner"></code></pre>
+                      <textarea id="codeEditor" class="code-textarea" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Code editor"></textarea>
+                    </div>
+                  </div>
+
+                  <div class="editor-statusbar">
+                    <div class="statusbar-left">
+                      <span id="statusFilePath">index.html</span>
+                      <span id="statusFileLang" class="status-tag">HTML</span>
+                    </div>
+                    <div class="statusbar-right">
+                      <span id="statusCursor">Ln 1, Col 1</span>
+                      <span id="statusSaved">Saved</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div class="editor-statusbar">
-              <div class="statusbar-left">
-                <span id="statusFilePath">index.html</span>
-                <span id="statusFileLang" class="status-tag">HTML</span>
+            <!-- Live Preview Panel inside Drawer -->
+            <div id="drawerPreviewPane" class="drawer-preview-pane">
+              <div class="preview-address-strip">
+                <span class="preview-dot"></span>
+                <span id="previewUrlText" class="preview-url">flux://workspace/index.html</span>
               </div>
-              <div class="statusbar-right">
-                <span id="statusCursor">Ln 1, Col 1</span>
-                <span id="statusSaved">Saved</span>
+              <div class="preview-stage-wrap">
+                <div id="previewFrameContainer" class="preview-frame-container viewport-desktop">
+                  <iframe
+                    id="previewIframe"
+                    class="preview-iframe"
+                    title="Flux Live Preview"
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+                  ></iframe>
+                </div>
+              </div>
+
+              <div id="consoleDrawer" class="console-drawer collapsed">
+                <div class="console-header">
+                  <div class="console-header-left">
+                    <span class="mini-label">Console</span>
+                    <span id="consoleCountLabel" class="console-count">0 entries</span>
+                  </div>
+                  <div class="console-header-right">
+                    <button id="btnClearConsole" class="btn btn-ghost btn-xs">Clear</button>
+                    <button id="btnCloseConsole" class="chrome-icon-btn icon-xs" aria-label="Close console">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div id="consoleOutput" class="console-output" role="log"></div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
-
-      <!-- Drag Resizer 2 -->
-      <div class="resizer" id="resizerRight" data-resize="right" role="separator" aria-orientation="vertical" aria-label="Resize preview panel"></div>
-
-      <!-- Right Pane: Live Preview + Console -->
-      <section id="previewPane" class="pane preview-pane" aria-label="Live Preview">
-        <div class="pane-header preview-toolbar">
-          <div class="preview-address">
-            <span class="preview-dot" aria-hidden="true"></span>
-            <span id="previewUrlText" class="preview-url">aether://preview/index.html</span>
-          </div>
-          <div class="preview-controls">
-            <div class="viewport-group" role="group" aria-label="Preview viewport size">
-              <button class="icon-btn icon-btn-sm active" data-viewport="desktop" title="Desktop viewport" aria-label="Desktop">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 13.5h5M8 11.2v2.3"/></svg>
-              </button>
-              <button class="icon-btn icon-btn-sm" data-viewport="tablet" title="Tablet viewport (768px)" aria-label="Tablet">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="3.2" y="1.8" width="9.6" height="12.4" rx="1.3"/><path d="M7.3 12h1.4"/></svg>
-              </button>
-              <button class="icon-btn icon-btn-sm" data-viewport="mobile" title="Mobile viewport (390px)" aria-label="Mobile">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.3"/><path d="M7.4 12h1.2"/></svg>
-              </button>
-            </div>
-            <button id="btnReloadPreview" class="icon-btn icon-btn-sm" title="Reload preview" aria-label="Reload preview">
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.6h-2.6"/></svg>
-            </button>
-            <button id="btnOpenExternalPreview" class="icon-btn icon-btn-sm" title="Open preview in new browser tab" aria-label="Open in new tab">
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3"/></svg>
-            </button>
-            <button id="btnToggleConsole" class="console-toggle-btn" title="Toggle console output">
-              <span>Console</span>
-              <span id="consoleBadge" class="console-badge hidden">0</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="preview-stage-wrap">
-          <div id="previewFrameContainer" class="preview-frame-container viewport-desktop">
-            <iframe
-              id="previewIframe"
-              class="preview-iframe"
-              title="Aether IDE Live Preview"
-              sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
-            ></iframe>
-          </div>
-        </div>
-
-        <!-- Console & Diagnostics Drawer -->
-        <div id="consoleDrawer" class="console-drawer collapsed">
-          <div class="console-header">
-            <div class="console-header-left">
-              <span class="pane-label">Console</span>
-              <span id="consoleCountLabel" class="console-count">0 logs</span>
-            </div>
-            <div class="console-header-right">
-              <button id="btnClearConsole" class="btn btn-ghost btn-xs">Clear</button>
-              <button id="btnCloseConsole" class="icon-btn icon-btn-sm" aria-label="Close console">
-                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-              </button>
-            </div>
-          </div>
-          <div id="consoleOutput" class="console-output" role="log"></div>
-        </div>
-      </section>
-    </main>
+        </aside>
+      </main>
+    </div>
   </div>
 
-  <!-- Settings & Gemini API Key Modal -->
+  <!-- Settings Modal -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="settingsTitle" class="modal-title">Gemini API &amp; Workspace Settings</h2>
-          <p class="modal-subtitle">Connect your Google Gemini API key to activate the autonomous Aether coding agent.</p>
+          <h2 id="settingsTitle" class="modal-title">Flux Settings</h2>
+          <p class="modal-subtitle">Personalize your workspace and configure Google Gemini API access.</p>
         </div>
-        <button class="icon-btn modal-close" data-close-modal="settingsModal" aria-label="Close settings">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        <button class="chrome-icon-btn" data-close-modal="settingsModal" aria-label="Close settings">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
       </div>
 
       <div class="modal-body">
         <div id="serverKeyNotice" class="info-banner hidden">
           <span class="info-banner-dot"></span>
-          <span>Server-side <code>GEMINI_API_KEY</code> is configured on this deployment. You can use Aether immediately or override with your own key below.</span>
+          <span>Server-side <code>GEMINI_API_KEY</code> is active on this Flux deployment. You can chat immediately or override with a custom key below.</span>
         </div>
 
         <div class="field-group">
-          <label for="inputApiKey" class="field-label">Gemini API Key</label>
+          <label for="inputDisplayName" class="field-label">Display Name</label>
+          <input id="inputDisplayName" type="text" class="text-input" placeholder="e.g. JETHA" />
+        </div>
+
+        <div class="field-group">
+          <label for="inputApiKey" class="field-label">Custom Gemini API Key (Optional override)</label>
           <div class="input-with-action">
-            <input
-              id="inputApiKey"
-              type="password"
-              class="text-input"
-              placeholder="AIza..."
-              autocomplete="off"
-              spellcheck="false"
-            />
+            <input id="inputApiKey" type="password" class="text-input" placeholder="AQ... or AIza..." autocomplete="off" spellcheck="false" />
             <button id="btnToggleKeyVis" type="button" class="btn btn-secondary btn-sm">Show</button>
           </div>
-          <p class="field-help">
-            Stored locally in your browser only and sent securely via request header to <code>/api/gemini</code>. Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
-          </p>
+          <p class="field-help">Stored locally in your browser only. Get a key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</p>
         </div>
 
         <div class="field-row">
           <div class="field-group">
             <label for="settingsModelSelect" class="field-label">Default Model</label>
             <select id="settingsModelSelect" class="select-input">
-              <option value="gemini-helium">Gemini Helium (Fast Default)</option>
-              <option value="gemini-4-neon">Gemini 4 Neon (Frontier Fast)</option>
-              <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultra Fast)</option>
+              <option value="gemini-helium">Gemini Helium</option>
+              <option value="gemini-4-neon">Gemini 4 Neon</option>
+              <option value="gemini-4-carbon">Gemini 4 Carbon</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
             </select>
           </div>
-
           <div class="field-group">
-            <label for="settingsApiVersion" class="field-label">Interactions API Version</label>
+            <label for="settingsApiVersion" class="field-label">API Version</label>
             <select id="settingsApiVersion" class="select-input">
               <option value="v1">v1 (Stable)</option>
               <option value="v1beta">v1beta (Preview)</option>
@@ -320,58 +467,108 @@
           </div>
         </div>
 
-        <div class="field-group">
-          <label class="checkbox-row">
-            <input type="checkbox" id="settingsThinking" checked />
-            <div>
-              <span class="checkbox-title">Stream Thinking Summaries</span>
-              <span class="checkbox-desc">Show collapsible reasoning steps while Gemini plans multi-file changes.</span>
-            </div>
-          </label>
-        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="settingsThinking" checked />
+          <div>
+            <span class="checkbox-title">Stream Reasoning Summaries</span>
+            <span class="checkbox-desc">Show collapsible thought blocks while Flux plans code edits.</span>
+          </div>
+        </label>
 
         <div id="testConnectionResult" class="connection-result hidden"></div>
       </div>
 
       <div class="modal-footer">
-        <button id="btnClearApiKey" type="button" class="btn btn-ghost">Remove Local Key</button>
+        <button id="btnClearApiKey" type="button" class="btn btn-ghost">Clear Custom Key</button>
         <div class="modal-footer-right">
           <button id="btnTestKey" type="button" class="btn btn-secondary">Test Connection</button>
-          <button id="btnSaveSettings" type="button" class="btn btn-primary">Save Settings</button>
+          <button id="btnSaveSettings" type="button" class="btn btn-primary">Save</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- New Project Template Modal -->
+  <!-- New Project Modal -->
   <div id="newProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="newProjectTitle">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <h2 id="newProjectTitle" class="modal-title">Create New Workspace</h2>
-          <p class="modal-subtitle">Start from a handcrafted template or a clean blank canvas.</p>
+          <h2 id="newProjectTitle" class="modal-title">New Project</h2>
+          <p class="modal-subtitle">Create a new Flux project workspace with its own files and conversations.</p>
         </div>
-        <button class="icon-btn modal-close" data-close-modal="newProjectModal" aria-label="Close modal">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        <button class="chrome-icon-btn" data-close-modal="newProjectModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
         </button>
       </div>
-
       <div class="modal-body">
         <div class="field-group">
           <label for="inputNewProjectName" class="field-label">Project Name</label>
-          <input id="inputNewProjectName" type="text" class="text-input" placeholder="e.g. Portfolio Site, Habit Tracker..." />
+          <input id="inputNewProjectName" type="text" class="text-input" placeholder="e.g. Portfolio App, POS System..." />
         </div>
         <div id="templateGrid" class="template-grid"></div>
       </div>
-
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close-modal="newProjectModal">Cancel</button>
-        <button id="btnConfirmNewProject" type="button" class="btn btn-primary">Create Workspace</button>
+        <button id="btnConfirmNewProject" type="button" class="btn btn-primary">Create Project</button>
       </div>
     </div>
   </div>
 
-  <!-- Toast Container -->
+  <!-- Automations Modal -->
+  <div id="automationsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="automationsTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="automationsTitle" class="modal-title">Automations</h2>
+          <p class="modal-subtitle">One-click autonomous workflows you can run on any Flux project.</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="automationsModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="automationsList" class="card-stack"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnAddAutomation" type="button" class="btn btn-secondary">+ Save Custom Automation</button>
+        <button type="button" class="btn btn-primary" data-close-modal="automationsModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Plugins Modal -->
+  <div id="pluginsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pluginsTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="pluginsTitle" class="modal-title">Plugins &amp; Capabilities</h2>
+          <p class="modal-subtitle">Enable or configure tools available to the Flux agent.</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="pluginsModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="pluginsList" class="card-stack"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="pluginsModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Search Modal (Cmd+K) -->
+  <div id="searchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Quick search">
+    <div class="modal-card search-modal-card">
+      <div class="search-input-wrap">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.6 10.6 3 3"/></svg>
+        <input id="quickSearchInput" type="text" class="quick-search-input" placeholder="Search conversations, projects, or workspace files..." autocomplete="off" />
+        <kbd class="kbd-hint">Esc</kbd>
+      </div>
+      <div id="quickSearchResults" class="quick-search-results"></div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script type="module" src="/js/main.js"></script>

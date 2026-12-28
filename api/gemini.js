@@ -47,7 +47,7 @@ export default async function handler(req, res) {
 
   if (!apiKey) {
     res.status(401).json({
-      error: 'Missing Gemini API key. Add your key in Aether IDE Settings or configure GEMINI_API_KEY in Vercel Environment Variables.'
+      error: 'Missing Gemini API key. Add your key in Flux Settings or configure GEMINI_API_KEY in Vercel Environment Variables.'
     });
     return;
   }

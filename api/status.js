@@ -1,6 +1,6 @@
 /**
  * GET /api/status
- * Reports whether a server-side GEMINI_API_KEY is configured (never returns the key itself).
+ * Reports whether a server-side GEMINI_API_KEY is configured (never exposes the key).
  */
 export default function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -17,34 +17,14 @@ export default function handler(req, res) {
 
   res.status(200).json({
     ok: true,
-    app: 'Aether IDE',
+    app: 'Flux',
     hasServerKey,
     defaultModel: 'gemini-helium',
     supportedModels: [
-      {
-        id: 'gemini-helium',
-        label: 'Gemini Helium',
-        badge: 'Default',
-        description: 'Fast, token-efficient model for everyday coding and agentic workflows'
-      },
-      {
-        id: 'gemini-4-neon',
-        label: 'Gemini 4 Neon',
-        badge: 'Frontier Fast',
-        description: 'Frontier intelligence with fast end-to-end task completion'
-      },
-      {
-        id: 'gemini-4-carbon',
-        label: 'Gemini 4 Carbon',
-        badge: 'Deep Reasoning',
-        description: 'Strongest reasoning model for complex multi-file architectures'
-      },
-      {
-        id: 'gemini-3.5-flash-lite',
-        label: 'Gemini 3.5 Flash-Lite',
-        badge: 'Ultra Fast',
-        description: 'Lowest-latency model for rapid iterations and small edits'
-      }
+      { id: 'gemini-helium', label: 'Gemini Helium', badge: 'Default' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', badge: 'Frontier Fast' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', badge: 'Deep Reasoning' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', badge: 'Ultra Fast' }
     ]
   });
 }

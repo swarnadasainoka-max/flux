@@ -233,7 +233,7 @@ export function initEditor({ onContentChanged, showToast }) {
     renderHighlightAndLines(content, filename);
     statusFilePath.textContent = filename || 'No file open';
     statusFileLang.textContent = meta.label;
-    contextFileName.textContent = filename || 'workspace';
+    if (contextFileName) contextFileName.textContent = filename || 'workspace';
     statusSaved.textContent = 'Saved';
     updateCursorStatus();
   }

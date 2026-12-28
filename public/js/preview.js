@@ -140,7 +140,7 @@ export function initPreview({ onAskFixError }) {
       if (entry.level === 'error' && onAskFixError) {
         const fixBtn = document.createElement('button');
         fixBtn.className = 'btn btn-secondary btn-xs';
-        fixBtn.textContent = 'Fix with Aether';
+        fixBtn.textContent = 'Fix with Flux';
         fixBtn.addEventListener('click', () => onAskFixError(entry.text));
         row.appendChild(fixBtn);
       }
@@ -160,7 +160,7 @@ export function initPreview({ onAskFixError }) {
     const html = bundleWorkspaceHtml(proj.files, { includeBridge: true });
     iframe.srcdoc = html;
     const slug = proj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
-    previewUrlText.textContent = `aether://${slug}/index.html`;
+    previewUrlText.textContent = `flux://${slug}/index.html`;
   }
 
   function scheduleRefresh(delayMs = 280) {

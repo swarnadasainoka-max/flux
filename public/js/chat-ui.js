@@ -1,15 +1,19 @@
 import {
+  emit,
+  getActiveConversation,
   getActiveProject,
-  hasConfiguredGeminiKey,
   setActiveFile,
   state
 } from './state.js';
 
-const STARTER_PROMPTS = [
-  'Redesign the workspace into a sleek SaaS pricing calculator with monthly/annual toggle',
-  'Build a responsive weather & clock dashboard with live ticking time and theme switcher',
-  'Create a smooth HTML5 Canvas Snake arcade game with high-score tracking',
-  'Add a dark/light toggle and smooth entrance animations to the current app'
+const SLASH_COMMANDS = [
+  { cmd: '/preview', desc: 'Open Live Preview panel' },
+  { cmd: '/code', desc: 'Open Code Editor panel' },
+  { cmd: '/split', desc: 'Open Split Code + Preview panel' },
+  { cmd: '/new', desc: 'Start a fresh conversation' },
+  { cmd: '/demo', desc: 'Run interactive Focus Timer build demo' },
+  { cmd: '/export', desc: 'Download project as .zip archive' },
+  { cmd: '/settings', desc: 'Open Flux settings' }
 ];
 
 function escapeHtml(str) {
@@ -19,9 +23,6 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-/**
- * Safe minimal Markdown renderer for assistant replies.
- */
 function renderMarkdown(md) {
   const escaped = escapeHtml(md);
   const codeBlocks = [];
@@ -32,18 +33,13 @@ function renderMarkdown(md) {
     return `\u0000CODE${idx}\u0000`;
   });
 
-  // Headings
   text = text
     .replace(/^### (.+)$/gm, '<h4>$1</h4>')
-    .replace(/^## (.+)$/gm, '<h3>$1</h3>');
-
-  // Inline formatting
-  text = text
+    .replace(/^## (.+)$/gm, '<h3>$1</h3>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/_([^_]+)_/g, '<em>$1</em>');
 
-  // Bullet lists
   const lines = text.split('\n');
   const out = [];
   let inList = false;
@@ -77,114 +73,194 @@ function renderMarkdown(md) {
     .replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)]);
 }
 
-export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
-  const chatMessages = document.getElementById('chatMessages');
+export function initChatUI({
+  onSubmitPrompt,
+  onSlashCommand,
+  onOpenWorkspaceTab,
+  showToast
+}) {
+  const welcomeHero = document.getElementById('welcomeHero');
+  const welcomeHeadline = document.getElementById('welcomeHeadline');
+  const chatTimeline = document.getElementById('chatTimeline');
   const chatForm = document.getElementById('chatForm');
   const chatInput = document.getElementById('chatInput');
   const btnSendPrompt = document.getElementById('btnSendPrompt');
   const btnStopAgent = document.getElementById('btnStopAgent');
+  const suggestionsBox = document.getElementById('composerSuggestions');
+  const attachedRow = document.getElementById('attachedContextRow');
+  const btnVoiceInput = document.getElementById('btnVoiceInput');
 
-  function renderEmptyState() {
-    const keyReady = hasConfiguredGeminiKey();
-    const wrap = document.createElement('div');
-    wrap.className = 'empty-agent-state';
+  let activeSuggestions = [];
+  let selectedSuggestionIdx = 0;
 
-    wrap.innerHTML = `
-      <div>
-        <h2 class="empty-agent-title">Build anything with Aether</h2>
-        <p class="empty-agent-desc">
-          Describe a feature, layout, or full app. Aether reads your files, edits multiple files autonomously, and updates the live preview in real time.
-        </p>
-      </div>
-    `;
-
-    if (!keyReady) {
-      const card = document.createElement('div');
-      card.className = 'key-setup-card';
-      card.innerHTML = `
-        <p><strong>Connect your Gemini API Key</strong> to run live prompts with Gemini Helium, 4 Neon, or 4 Carbon — or try the built-in interactive demo right away.</p>
-        <div class="key-setup-actions">
-          <button type="button" class="btn btn-primary btn-xs" id="btnEmptyOpenSettings">Add Gemini API Key</button>
-          <button type="button" class="btn btn-secondary btn-xs" id="btnEmptyRunDemo">Try Interactive Demo</button>
-        </div>
-      `;
-      card.querySelector('#btnEmptyOpenSettings').addEventListener('click', onOpenSettings);
-      card.querySelector('#btnEmptyRunDemo').addEventListener('click', onRunDemo);
-      wrap.appendChild(card);
-    }
-
-    const promptsBox = document.createElement('div');
-    promptsBox.className = 'quick-prompts';
-    for (const p of STARTER_PROMPTS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'quick-prompt-btn';
-      btn.innerHTML = `<span></span><span class="quick-prompt-arrow">→</span>`;
-      btn.querySelector('span').textContent = p;
-      btn.addEventListener('click', () => {
-        if (!hasConfiguredGeminiKey()) {
-          chatInput.value = p;
-          onOpenSettings();
-        } else {
-          onSubmitPrompt(p);
-        }
-      });
-      promptsBox.appendChild(btn);
-    }
-    wrap.appendChild(promptsBox);
-    chatMessages.appendChild(wrap);
+  function updateWelcomeHeadline() {
+    const name = (state.settings.displayName || '').trim();
+    welcomeHeadline.textContent = name
+      ? `Welcome back, ${name}. Where should we pick up?`
+      : 'Welcome back. Where should we pick up?';
   }
 
-  function renderMessages() {
-    const proj = getActiveProject();
-    const wasNearBottom =
-      chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 80;
+  function renderAttachedChips() {
+    attachedRow.innerHTML = '';
+    if (state.attachedFiles.length === 0) {
+      attachedRow.classList.add('hidden');
+      return;
+    }
+    attachedRow.classList.remove('hidden');
+    for (const filename of state.attachedFiles) {
+      const chip = document.createElement('span');
+      chip.className = 'attached-chip';
+      chip.innerHTML = `<span>@${escapeHtml(filename)}</span><button type="button" aria-label="Remove">×</button>`;
+      chip.querySelector('button').addEventListener('click', () => {
+        state.attachedFiles = state.attachedFiles.filter((f) => f !== filename);
+        renderAttachedChips();
+      });
+      attachedRow.appendChild(chip);
+    }
+  }
 
-    chatMessages.innerHTML = '';
+  function hideSuggestions() {
+    activeSuggestions = [];
+    suggestionsBox.classList.add('hidden');
+    suggestionsBox.innerHTML = '';
+  }
 
-    if (!proj.messages || proj.messages.length === 0) {
-      renderEmptyState();
+  function applySuggestion(item) {
+    if (item.type === 'slash') {
+      chatInput.value = '';
+      autoResize();
+      hideSuggestions();
+      onSlashCommand(item.value);
+      return;
+    }
+    if (item.type === 'mention') {
+      const val = chatInput.value;
+      const cursor = chatInput.selectionStart || val.length;
+      const before = val.slice(0, cursor).replace(/@[^\s]*$/, '');
+      const after = val.slice(cursor);
+      chatInput.value = `${before}${after}`;
+      if (!state.attachedFiles.includes(item.value)) {
+        state.attachedFiles.push(item.value);
+        renderAttachedChips();
+      }
+      autoResize();
+      hideSuggestions();
+      chatInput.focus();
+    }
+  }
+
+  function renderSuggestions() {
+    if (activeSuggestions.length === 0) {
+      suggestionsBox.classList.add('hidden');
+      return;
+    }
+    suggestionsBox.classList.remove('hidden');
+    suggestionsBox.innerHTML = '';
+    activeSuggestions.forEach((item, idx) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `suggestion-row${idx === selectedSuggestionIdx ? ' selected' : ''}`;
+      row.innerHTML = `<span class="suggestion-label"></span><span class="suggestion-desc"></span>`;
+      row.querySelector('.suggestion-label').textContent = item.label;
+      row.querySelector('.suggestion-desc').textContent = item.desc;
+      row.addEventListener('click', () => applySuggestion(item));
+      suggestionsBox.appendChild(row);
+    });
+  }
+
+  function updateAutocomplete() {
+    const val = chatInput.value;
+    const cursor = chatInput.selectionStart || val.length;
+    const beforeCursor = val.slice(0, cursor);
+
+    if (beforeCursor.startsWith('/') && !beforeCursor.includes(' ')) {
+      const q = beforeCursor.toLowerCase();
+      activeSuggestions = SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q)).map((c) => ({
+        type: 'slash',
+        value: c.cmd,
+        label: c.cmd,
+        desc: c.desc
+      }));
+      selectedSuggestionIdx = 0;
+      renderSuggestions();
       return;
     }
 
-    for (const msg of proj.messages) {
+    const mentionMatch = beforeCursor.match(/(?:^|\s)@([^\s]*)$/);
+    if (mentionMatch) {
+      const q = mentionMatch[1].toLowerCase();
+      const proj = getActiveProject();
+      activeSuggestions = Object.keys(proj.files)
+        .filter((f) => f.toLowerCase().includes(q))
+        .map((f) => ({
+          type: 'mention',
+          value: f,
+          label: `@${f}`,
+          desc: 'Attach workspace file context'
+        }));
+      selectedSuggestionIdx = 0;
+      renderSuggestions();
+      return;
+    }
+
+    hideSuggestions();
+  }
+
+  function renderMessages() {
+    updateWelcomeHeadline();
+    const proj = getActiveProject();
+    const conv = getActiveConversation();
+    const messages = conv?.messages || [];
+
+    if (messages.length === 0) {
+      welcomeHero.classList.remove('hidden');
+      chatTimeline.classList.add('hidden');
+      chatTimeline.innerHTML = '';
+      return;
+    }
+
+    welcomeHero.classList.add('hidden');
+    chatTimeline.classList.remove('hidden');
+
+    const wasNearBottom =
+      chatTimeline.scrollHeight - chatTimeline.scrollTop - chatTimeline.clientHeight < 90;
+
+    const inner = document.createElement('div');
+    inner.className = 'chat-timeline-inner';
+
+    for (const msg of messages) {
       const item = document.createElement('div');
       item.className = 'msg-item';
 
       if (msg.role === 'user') {
         const bubble = document.createElement('div');
         bubble.className = 'msg-user';
-        bubble.textContent = msg.text;
+        const prefix = Array.isArray(msg.attachments) && msg.attachments.length > 0
+          ? `${msg.attachments.map((f) => `@${f}`).join(' ')}\n`
+          : '';
+        bubble.textContent = `${prefix}${msg.text}`;
         item.appendChild(bubble);
       } else {
         const box = document.createElement('div');
         box.className = 'msg-assistant';
 
-        const header = document.createElement('div');
-        header.className = 'msg-assistant-header';
-        header.innerHTML = `
-          <span class="msg-assistant-badge">
-            <span class="msg-assistant-dot${msg.streaming ? ' streaming' : ''}"></span>
-            <span>Aether · ${escapeHtml(msg.model || 'Gemini')}</span>
-          </span>
-        `;
-        box.appendChild(header);
+        const head = document.createElement('div');
+        head.className = 'msg-assistant-head';
+        head.innerHTML = `<span class="msg-flux-dot${msg.streaming ? ' streaming' : ''}"></span><span>Flux · ${escapeHtml(msg.model || 'Gemini')}</span>`;
+        box.appendChild(head);
 
         if (msg.thought) {
           const details = document.createElement('details');
           details.className = 'thought-block';
           if (msg.streaming && !msg.text) details.open = true;
-          details.innerHTML = `
-            <summary>Reasoning summary</summary>
-            <div class="thought-content"></div>
-          `;
+          details.innerHTML = `<summary>Reasoning summary</summary><div class="thought-content"></div>`;
           details.querySelector('.thought-content').textContent = msg.thought;
           box.appendChild(details);
         }
 
         if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
-          const toolsList = document.createElement('div');
-          toolsList.className = 'tool-steps';
+          const steps = document.createElement('div');
+          steps.className = 'tool-steps';
 
           for (const call of msg.toolCalls) {
             const card = document.createElement('div');
@@ -197,12 +273,12 @@ export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
             icon.className = `tool-status-icon ${call.status || 'done'}`;
             icon.textContent = call.status === 'running' ? '●' : call.status === 'error' ? '!' : '✓';
 
-            const nameSpan = document.createElement('span');
-            nameSpan.className = 'tool-name';
-            nameSpan.textContent = call.name;
+            const nameEl = document.createElement('span');
+            nameEl.className = 'tool-name';
+            nameEl.textContent = call.name;
 
             left.appendChild(icon);
-            left.appendChild(nameSpan);
+            left.appendChild(nameEl);
 
             if (call.target) {
               const targetBtn = document.createElement('button');
@@ -212,21 +288,41 @@ export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
               targetBtn.addEventListener('click', () => {
                 if (call.target in proj.files) {
                   setActiveFile(call.target);
+                  onOpenWorkspaceTab('code');
                 }
               });
               left.appendChild(targetBtn);
             }
 
-            const summary = document.createElement('span');
-            summary.className = 'tool-summary';
-            summary.textContent = call.summary || '';
+            const sum = document.createElement('span');
+            sum.className = 'tool-summary';
+            sum.textContent = call.summary || '';
 
             card.appendChild(left);
-            card.appendChild(summary);
-            toolsList.appendChild(card);
+            card.appendChild(sum);
+            steps.appendChild(card);
           }
 
-          box.appendChild(toolsList);
+          box.appendChild(steps);
+        }
+
+        if (Array.isArray(msg.modifiedFiles) && msg.modifiedFiles.length > 0) {
+          const art = document.createElement('div');
+          art.className = 'artifact-card';
+          art.innerHTML = `
+            <div class="artifact-card-info">
+              <span class="artifact-card-title">Workspace updated (${msg.modifiedFiles.length} ${msg.modifiedFiles.length === 1 ? 'file' : 'files'})</span>
+              <span class="artifact-card-sub"></span>
+            </div>
+            <div class="artifact-card-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-open="code">Code</button>
+              <button type="button" class="btn btn-primary btn-xs" data-open="preview">Live Preview</button>
+            </div>
+          `;
+          art.querySelector('.artifact-card-sub').textContent = msg.modifiedFiles.join(' · ');
+          art.querySelector('[data-open="code"]').addEventListener('click', () => onOpenWorkspaceTab('code'));
+          art.querySelector('[data-open="preview"]').addEventListener('click', () => onOpenWorkspaceTab('preview'));
+          box.appendChild(art);
         }
 
         if (msg.text) {
@@ -235,10 +331,10 @@ export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
           md.innerHTML = renderMarkdown(msg.text);
           box.appendChild(md);
         } else if (msg.streaming && !msg.thought && (!msg.toolCalls || msg.toolCalls.length === 0)) {
-          const thinking = document.createElement('div');
-          thinking.className = 'msg-markdown';
-          thinking.innerHTML = '<p style="color:var(--text-muted)">Connecting to Gemini Interactions API...</p>';
-          box.appendChild(thinking);
+          const status = document.createElement('div');
+          status.className = 'msg-markdown';
+          status.innerHTML = '<p style="color:var(--text-muted)">Thinking...</p>';
+          box.appendChild(status);
         }
 
         if (msg.error) {
@@ -261,27 +357,61 @@ export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
         item.appendChild(box);
       }
 
-      chatMessages.appendChild(item);
+      inner.appendChild(item);
     }
 
+    chatTimeline.innerHTML = '';
+    chatTimeline.appendChild(inner);
+
     if (wasNearBottom) {
-      chatMessages.scrollTop = chatMessages.scrollHeight;
+      chatTimeline.scrollTop = chatTimeline.scrollHeight;
     }
   }
 
   function updateComposerState() {
     const busy = state.isGenerating;
-    btnSendPrompt.disabled = busy;
+    const hasText = chatInput.value.trim().length > 0;
+    btnSendPrompt.classList.toggle('hidden', busy);
     btnStopAgent.classList.toggle('hidden', !busy);
+    btnSendPrompt.classList.toggle('ready', hasText && !busy);
   }
 
-  function autoResizeTextarea() {
+  function autoResize() {
     chatInput.style.height = 'auto';
-    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 150)}px`;
+    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 170)}px`;
+    updateComposerState();
   }
 
-  chatInput.addEventListener('input', autoResizeTextarea);
+  chatInput.addEventListener('input', () => {
+    autoResize();
+    updateAutocomplete();
+  });
+
   chatInput.addEventListener('keydown', (e) => {
+    if (activeSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selectedSuggestionIdx = (selectedSuggestionIdx + 1) % activeSuggestions.length;
+        renderSuggestions();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selectedSuggestionIdx = (selectedSuggestionIdx - 1 + activeSuggestions.length) % activeSuggestions.length;
+        renderSuggestions();
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        applySuggestion(activeSuggestions[selectedSuggestionIdx]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        hideSuggestions();
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       chatForm.requestSubmit();
@@ -292,13 +422,57 @@ export function initChatUI({ onSubmitPrompt, onOpenSettings, onRunDemo }) {
     e.preventDefault();
     const val = chatInput.value.trim();
     if (!val || state.isGenerating) return;
+    hideSuggestions();
     chatInput.value = '';
-    autoResizeTextarea();
+    autoResize();
+
+    if (val.startsWith('/') && !val.includes(' ')) {
+      if (onSlashCommand(val.toLowerCase())) return;
+    }
     onSubmitPrompt(val);
   });
 
+  // Voice Input (Web Speech API)
+  let recognition = null;
+  btnVoiceInput.addEventListener('click', () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('Voice dictation is not supported in this browser.', 'error');
+      return;
+    }
+    if (recognition) {
+      recognition.stop();
+      return;
+    }
+    recognition = new SpeechRec();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    btnVoiceInput.classList.add('recording');
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        chatInput.value = (chatInput.value ? `${chatInput.value} ` : '') + transcript;
+        autoResize();
+        chatInput.focus();
+      }
+    };
+    recognition.onerror = () => showToast('Voice capture cancelled.', 'error');
+    recognition.onend = () => {
+      btnVoiceInput.classList.remove('recording');
+      recognition = null;
+    };
+    recognition.start();
+  });
+
   renderMessages();
+  renderAttachedChips();
   updateComposerState();
 
-  return { renderMessages, updateComposerState };
+  return {
+    renderMessages,
+    renderAttachedChips,
+    updateComposerState,
+    updateWelcomeHeadline,
+    focusInput: () => chatInput.focus()
+  };
 }

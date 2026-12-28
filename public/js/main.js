@@ -3,18 +3,40 @@ import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { bundleWorkspaceHtml, initPreview } from './preview.js';
 import {
+  addCustomAutomation,
   createNewProject,
+  deleteConversation,
+  formatRelativeTime,
+  getActiveConversation,
   getActiveProject,
   hasConfiguredGeminiKey,
+  navigateBack,
+  navigateForward,
   on,
   renameActiveProject,
-  resetChat,
   saveSettings,
+  selectConversation,
+  setActiveFile,
   setActiveProject,
-  state
+  startNewConversation,
+  state,
+  upsertFile
 } from './state.js';
 import { WORKSPACE_TEMPLATES } from './templates.js';
 import { buildZipBlob, slugifyFilename, triggerDownload } from './zip.js';
+
+const MODEL_LABELS = {
+  'gemini-helium': 'Gemini Helium',
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite'
+};
+
+const EFFORT_LABELS = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low'
+};
 
 function showToast(message, type = 'info') {
   const container = document.getElementById('toastContainer');
@@ -22,86 +44,12 @@ function showToast(message, type = 'info') {
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), 3000);
 }
 
 function applyTheme(theme) {
   const clean = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', clean);
-  document.getElementById('themeIconSun').classList.toggle('hidden', clean === 'dark');
-  document.getElementById('themeIconMoon').classList.toggle('hidden', clean === 'light');
-}
-
-function updateApiStatusPill() {
-  const pill = document.getElementById('btnApiStatus');
-  const label = document.getElementById('apiStatusLabel');
-  const ready = hasConfiguredGeminiKey();
-  pill.classList.toggle('status-ready', ready);
-  pill.classList.toggle('status-missing', !ready);
-  if (state.settings.apiKey?.trim()) {
-    label.textContent = 'Gemini Connected';
-  } else if (state.hasServerKey) {
-    label.textContent = 'Server Key Active';
-  } else {
-    label.textContent = 'Add Gemini Key';
-  }
-}
-
-function renderProjectSelector() {
-  const select = document.getElementById('projectSelect');
-  select.innerHTML = '';
-  for (const proj of state.projects) {
-    const opt = document.createElement('option');
-    opt.value = proj.id;
-    opt.textContent = proj.name;
-    opt.selected = proj.id === state.activeProjectId;
-    select.appendChild(opt);
-  }
-}
-
-function initSplitPaneResizers() {
-  const grid = document.getElementById('workspaceGrid');
-  const agentPane = document.getElementById('agentPane');
-  const previewPane = document.getElementById('previewPane');
-  const iframe = document.getElementById('previewIframe');
-
-  function attachResizer(resizerEl, side) {
-    let startX = 0;
-    let startWidth = 0;
-
-    const onMove = (e) => {
-      const dx = e.clientX - startX;
-      if (side === 'left') {
-        const next = Math.max(270, Math.min(540, startWidth + dx));
-        grid.style.setProperty('--agent-width', `${next}px`);
-      } else {
-        const next = Math.max(280, Math.min(window.innerWidth * 0.65, startWidth - dx));
-        grid.style.setProperty('--preview-width', `${next}px`);
-      }
-    };
-
-    const onUp = () => {
-      resizerEl.classList.remove('dragging');
-      iframe.style.pointerEvents = '';
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-
-    resizerEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      startX = e.clientX;
-      startWidth = side === 'left'
-        ? agentPane.getBoundingClientRect().width
-        : previewPane.getBoundingClientRect().width;
-      resizerEl.classList.add('dragging');
-      iframe.style.pointerEvents = 'none';
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    });
-  }
-
-  attachResizer(document.getElementById('resizerLeft'), 'left');
-  attachResizer(document.getElementById('resizerRight'), 'right');
 }
 
 function openModal(id) {
@@ -112,6 +60,197 @@ function closeModal(id) {
   document.getElementById(id).classList.add('hidden');
 }
 
+function closeAllPopovers(exceptId = null) {
+  document.querySelectorAll('.popover-menu').forEach((menu) => {
+    if (menu.id !== exceptId) menu.classList.add('hidden');
+  });
+}
+
+function updateApiIndicator() {
+  const btn = document.getElementById('btnApiStatus');
+  const label = document.getElementById('apiStatusLabel');
+  const ready = hasConfiguredGeminiKey();
+  btn.classList.toggle('ready', ready);
+  if (state.settings.apiKey?.trim()) {
+    label.textContent = 'Flux · Custom Key';
+  } else if (state.hasServerKey) {
+    label.textContent = 'Flux · Ready';
+  } else {
+    label.textContent = 'Connect Key';
+  }
+}
+
+function updateNavButtons() {
+  document.getElementById('btnNavBack').disabled = state.navIndex <= 0;
+  document.getElementById('btnNavForward').disabled = state.navIndex >= state.navHistory.length - 1;
+}
+
+function updateComposerMeta() {
+  const proj = getActiveProject();
+  document.getElementById('envModeLabel').textContent = state.settings.envMode || 'Remote';
+  document.getElementById('composerProjectLabel').textContent = proj.name;
+  document.getElementById('composerBranchLabel').textContent = proj.branch || 'main';
+  document.getElementById('modelPickerName').textContent =
+    MODEL_LABELS[state.settings.model] || state.settings.model;
+  document.getElementById('modelPickerEffort').textContent =
+    EFFORT_LABELS[state.settings.thinkingEffort] || 'High';
+  document.getElementById('execModeLabel').textContent = state.settings.execMode || 'Turbo';
+
+  document.querySelectorAll('[data-model]').forEach((el) => {
+    el.classList.toggle('active', el.getAttribute('data-model') === state.settings.model);
+  });
+  document.querySelectorAll('[data-effort]').forEach((el) => {
+    el.classList.toggle('active', el.getAttribute('data-effort') === state.settings.thinkingEffort);
+  });
+  document.querySelectorAll('[data-exec]').forEach((el) => {
+    el.classList.toggle('active', el.getAttribute('data-exec') === state.settings.execMode);
+  });
+  document.getElementById('toggleSearchGrounding').checked = Boolean(state.settings.searchGrounding);
+}
+
+function renderProjectsSidebar() {
+  const tree = document.getElementById('projectsTree');
+  tree.innerHTML = '';
+
+  for (const proj of state.projects) {
+    const group = document.createElement('div');
+    group.className = 'project-group';
+
+    const row = document.createElement('div');
+    row.className = `project-row${proj.id === state.activeProjectId ? ' active' : ''}`;
+    const iconSvg =
+      proj.icon === 'cloud'
+        ? '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h7.2a2.6 2.6 0 0 0 .4-5.17A3.8 3.8 0 0 0 4.8 5.6 2.8 2.8 0 0 0 4.5 12Z"/></svg>'
+        : '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5Z"/></svg>';
+
+    row.innerHTML = `
+      <div class="project-row-left">
+        ${iconSvg}
+        <span class="project-row-name"></span>
+      </div>
+      <button type="button" class="project-row-add" title="New conversation in ${proj.name}">+</button>
+    `;
+    row.querySelector('.project-row-name').textContent = proj.name;
+    row.addEventListener('click', () => setActiveProject(proj.id));
+    row.querySelector('.project-row-add').addEventListener('click', (e) => {
+      e.stopPropagation();
+      startNewConversation(proj.id);
+    });
+    group.appendChild(row);
+
+    const convList = document.createElement('div');
+    convList.className = 'conv-list';
+
+    const visibleConvs = proj.conversations.filter(
+      (c) => c.messages.length > 0 || (proj.id === state.activeProjectId && c.id === state.activeConversationId)
+    );
+
+    for (const conv of visibleConvs) {
+      const cRow = document.createElement('div');
+      const isActive = proj.id === state.activeProjectId && conv.id === state.activeConversationId;
+      cRow.className = `conv-row${isActive ? ' active' : ''}`;
+
+      const isStreamingHere = isActive && state.isGenerating;
+      const metaHtml = isStreamingHere
+        ? '<span class="conv-status-dot running"></span>'
+        : `<span class="conv-time">${formatRelativeTime(conv.updatedAt)}</span><button type="button" class="conv-del-btn" title="Delete conversation">×</button>`;
+
+      cRow.innerHTML = `<span class="conv-title"></span><span class="conv-meta">${metaHtml}</span>`;
+      cRow.querySelector('.conv-title').textContent = conv.title || 'New Conversation';
+
+      cRow.addEventListener('click', () => selectConversation(proj.id, conv.id));
+      const delBtn = cRow.querySelector('.conv-del-btn');
+      if (delBtn) {
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteConversation(proj.id, conv.id);
+        });
+      }
+      convList.appendChild(cRow);
+    }
+
+    if (visibleConvs.length > 0) {
+      group.appendChild(convList);
+    }
+    tree.appendChild(group);
+  }
+}
+
+function initDrawerControls() {
+  const drawer = document.getElementById('workspaceDrawer');
+  const resizer = document.getElementById('drawerResizer');
+  const drawerBody = document.getElementById('drawerBody');
+  const toggleBtn = document.getElementById('btnToggleWorkspace');
+  const updateDot = document.getElementById('workspaceUpdateDot');
+  const stageFrame = document.getElementById('mainStageFrame');
+  const iframe = document.getElementById('previewIframe');
+
+  function setDrawerOpen(open) {
+    state.drawerOpen = Boolean(open);
+    drawer.classList.toggle('hidden', !state.drawerOpen);
+    resizer.classList.toggle('hidden', !state.drawerOpen);
+    toggleBtn.classList.toggle('active', state.drawerOpen);
+    if (state.drawerOpen) updateDot.classList.add('hidden');
+  }
+
+  function setDrawerTab(tab) {
+    state.drawerTab = tab;
+    drawerBody.className = `drawer-body mode-${tab}`;
+    document.querySelectorAll('[data-drawer-tab]').forEach((btn) => {
+      const active = btn.getAttribute('data-drawer-tab') === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    const showPreviewTools = tab !== 'code';
+    document.getElementById('viewportControls').classList.toggle('hidden', !showPreviewTools);
+  }
+
+  function openWorkspaceTab(tab = 'preview') {
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  }
+
+  toggleBtn.addEventListener('click', () => setDrawerOpen(!state.drawerOpen));
+  document.getElementById('btnCloseDrawer').addEventListener('click', () => setDrawerOpen(false));
+  document.querySelectorAll('[data-drawer-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setDrawerTab(btn.getAttribute('data-drawer-tab')));
+  });
+
+  // Drag resizer for Right Workspace Drawer
+  let startX = 0;
+  let startWidth = 0;
+  const onMove = (e) => {
+    const dx = startX - e.clientX;
+    const maxW = stageFrame.getBoundingClientRect().width * 0.74;
+    const next = Math.max(320, Math.min(maxW, startWidth + dx));
+    stageFrame.style.setProperty('--drawer-width', `${next}px`);
+  };
+  const onUp = () => {
+    resizer.classList.remove('dragging');
+    iframe.style.pointerEvents = '';
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  resizer.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    startX = e.clientX;
+    startWidth = drawer.getBoundingClientRect().width;
+    resizer.classList.add('dragging');
+    iframe.style.pointerEvents = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+
+  return {
+    setDrawerOpen,
+    setDrawerTab,
+    openWorkspaceTab,
+    markWorkspaceUpdated: () => {
+      if (!state.drawerOpen) updateDot.classList.remove('hidden');
+    }
+  };
+}
+
 async function fetchServerStatus() {
   try {
     const res = await fetch('/api/status');
@@ -119,22 +258,20 @@ async function fetchServerStatus() {
     const data = await res.json();
     state.hasServerKey = Boolean(data.hasServerKey);
     document.getElementById('serverKeyNotice').classList.toggle('hidden', !state.hasServerKey);
-    updateApiStatusPill();
+    updateApiIndicator();
   } catch {
-    // Running statically without /api/status
+    // Offline/static mode
   }
 }
 
 function bootstrap() {
   applyTheme(state.settings.theme);
-  renderProjectSelector();
-  updateApiStatusPill();
+  updateApiIndicator();
+  updateNavButtons();
+  updateComposerMeta();
+  renderProjectsSidebar();
 
-  const modelSelect = document.getElementById('modelSelect');
-  modelSelect.value = state.settings.model;
-
-  const toggleSearch = document.getElementById('toggleSearchGrounding');
-  toggleSearch.checked = Boolean(state.settings.searchGrounding);
+  const drawerCtrl = initDrawerControls();
 
   let previewCtrl;
   const editorCtrl = initEditor({
@@ -142,19 +279,24 @@ function bootstrap() {
     onContentChanged: () => previewCtrl?.scheduleRefresh(260)
   });
 
+  const runPromptFlow = (text) =>
+    runAgentPrompt(text, {
+      onWorkspaceUpdated: () => {
+        editorCtrl.renderAll();
+        previewCtrl.scheduleRefresh(120);
+        drawerCtrl.markWorkspaceUpdated();
+      },
+      onAutoOpenPreview: () => drawerCtrl.openWorkspaceTab('preview')
+    });
+
   previewCtrl = initPreview({
     onAskFixError: (errorText) => {
-      const fixPrompt = `The live preview threw this runtime error:\n\n\`${errorText}\`\n\nPlease inspect the workspace files and fix it.`;
-      runAgentPrompt(fixPrompt, {
-        onWorkspaceUpdated: () => {
-          editorCtrl.renderAll();
-          previewCtrl.scheduleRefresh(120);
-        }
-      });
+      runPromptFlow(`The live preview threw a runtime error:\n\n\`${errorText}\`\n\nPlease inspect the workspace files and fix it.`);
     }
   });
 
   const openSettingsModal = () => {
+    document.getElementById('inputDisplayName').value = state.settings.displayName || '';
     document.getElementById('inputApiKey').value = state.settings.apiKey || '';
     document.getElementById('settingsModelSelect').value = state.settings.model;
     document.getElementById('settingsApiVersion').value = state.settings.apiVersion || 'v1';
@@ -163,135 +305,229 @@ function bootstrap() {
     openModal('settingsModal');
   };
 
+  const exportZipNow = () => {
+    const proj = getActiveProject();
+    triggerDownload(buildZipBlob(proj.files), `${slugifyFilename(proj.name, 'flux-project')}.zip`);
+    showToast('Downloaded project .zip archive', 'success');
+  };
+
   const chatCtrl = initChatUI({
-    onSubmitPrompt: (prompt) =>
-      runAgentPrompt(prompt, {
-        onWorkspaceUpdated: () => {
-          editorCtrl.renderAll();
-          previewCtrl.scheduleRefresh(120);
-        }
-      }),
-    onOpenSettings: openSettingsModal,
-    onRunDemo: () =>
-      runInteractiveDemo({
-        onWorkspaceUpdated: () => {
-          editorCtrl.renderAll();
-          previewCtrl.scheduleRefresh(120);
-        }
-      })
+    showToast,
+    onSubmitPrompt: runPromptFlow,
+    onOpenWorkspaceTab: (tab) => drawerCtrl.openWorkspaceTab(tab),
+    onSlashCommand: (cmd) => {
+      if (cmd === '/preview') { drawerCtrl.openWorkspaceTab('preview'); return true; }
+      if (cmd === '/code') { drawerCtrl.openWorkspaceTab('code'); return true; }
+      if (cmd === '/split') { drawerCtrl.openWorkspaceTab('split'); return true; }
+      if (cmd === '/new') { startNewConversation(); chatCtrl.focusInput(); return true; }
+      if (cmd === '/export') { exportZipNow(); return true; }
+      if (cmd === '/settings') { openSettingsModal(); return true; }
+      if (cmd === '/demo') {
+        runInteractiveDemo({
+          onWorkspaceUpdated: () => {
+            editorCtrl.renderAll();
+            previewCtrl.scheduleRefresh(120);
+          },
+          onAutoOpenPreview: () => drawerCtrl.openWorkspaceTab('preview')
+        });
+        return true;
+      }
+      return false;
+    }
   });
 
   // Reactive subscriptions
   on('files:change', ({ source }) => {
-    if (source !== 'editor') {
-      editorCtrl.renderAll();
-    } else {
-      editorCtrl.renderFileTree();
-    }
+    if (source !== 'editor') editorCtrl.renderAll();
+    else editorCtrl.renderFileTree();
   });
   on('file:select', () => editorCtrl.renderAll());
   on('chat:change', () => chatCtrl.renderMessages());
-  on('agent:status', () => chatCtrl.updateComposerState());
+  on('attachments:change', () => chatCtrl.renderAttachedChips());
+  on('agent:status', () => {
+    chatCtrl.updateComposerState();
+    renderProjectsSidebar();
+  });
   on('agent:missing-key', () => {
-    showToast('Add your Gemini API key in Settings to run live prompts.', 'error');
+    showToast('Connect your Gemini API key in Settings to start chatting.', 'error');
     openSettingsModal();
   });
-  on('projects:list', renderProjectSelector);
+  on('nav:change', updateNavButtons);
+  on('projects:list', () => {
+    renderProjectsSidebar();
+    updateComposerMeta();
+  });
   on('project:change', () => {
-    renderProjectSelector();
     editorCtrl.renderAll();
-    chatCtrl.renderMessages();
     previewCtrl.refreshNow();
+    updateComposerMeta();
+  });
+  on('conversation:change', () => {
+    chatCtrl.renderMessages();
+    renderProjectsSidebar();
+    updateComposerMeta();
   });
   on('settings:change', () => {
     applyTheme(state.settings.theme);
-    modelSelect.value = state.settings.model;
-    updateApiStatusPill();
-    chatCtrl.renderMessages();
+    updateApiIndicator();
+    updateComposerMeta();
+    chatCtrl.updateWelcomeHeadline();
   });
 
-  // Topbar & Agent Controls
-  document.getElementById('projectSelect').addEventListener('change', (e) => {
-    setActiveProject(e.target.value);
+  // Top Chrome & Sidebar Controls
+  const leftSidebar = document.getElementById('leftSidebar');
+  const btnToggleSidebar = document.getElementById('btnToggleSidebar');
+  btnToggleSidebar.addEventListener('click', () => {
+    const collapsed = leftSidebar.classList.toggle('collapsed');
+    btnToggleSidebar.classList.toggle('active', !collapsed);
   });
 
-  document.getElementById('btnRenameProject').addEventListener('click', () => {
+  document.getElementById('btnBrandMenu').addEventListener('click', () => {
+    startNewConversation();
+    drawerCtrl.setDrawerOpen(false);
+    chatCtrl.focusInput();
+  });
+
+  document.getElementById('btnNavBack').addEventListener('click', navigateBack);
+  document.getElementById('btnNavForward').addEventListener('click', navigateForward);
+
+  document.getElementById('btnNewConversation').addEventListener('click', () => {
+    if (state.isGenerating) stopAgentRun();
+    startNewConversation();
+    drawerCtrl.setDrawerOpen(false);
+    chatCtrl.focusInput();
+  });
+
+  document.getElementById('btnStopAgent').addEventListener('click', stopAgentRun);
+
+  // Composer Context Bar Popovers
+  const togglePopover = (menuId, e) => {
+    e?.stopPropagation();
+    const menu = document.getElementById(menuId);
+    const willOpen = menu.classList.contains('hidden');
+    closeAllPopovers();
+    if (willOpen) menu.classList.remove('hidden');
+  };
+
+  document.getElementById('btnEnvPicker').addEventListener('click', (e) => togglePopover('envDropdown', e));
+  document.querySelectorAll('[data-env-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveSettings({ envMode: btn.getAttribute('data-env-mode') });
+      closeAllPopovers();
+    });
+  });
+
+  document.getElementById('btnComposerProject').addEventListener('click', (e) => {
+    const dd = document.getElementById('composerProjectDropdown');
+    dd.innerHTML = '<div class="popover-heading">Switch Project</div>';
+    for (const p of state.projects) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `popover-item${p.id === state.activeProjectId ? ' active' : ''}`;
+      btn.innerHTML = `<span></span><small>${Object.keys(p.files).length} files</small>`;
+      btn.querySelector('span').textContent = p.name;
+      btn.addEventListener('click', () => {
+        setActiveProject(p.id);
+        closeAllPopovers();
+      });
+      dd.appendChild(btn);
+    }
+    const sep = document.createElement('div');
+    sep.className = 'popover-sep';
+    dd.appendChild(sep);
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'popover-item';
+    addBtn.textContent = '+ New Project...';
+    addBtn.addEventListener('click', () => {
+      closeAllPopovers();
+      document.getElementById('btnNewProject').click();
+    });
+    dd.appendChild(addBtn);
+    togglePopover('composerProjectDropdown', e);
+  });
+
+  document.getElementById('btnComposerBranch').addEventListener('click', () => {
+    drawerCtrl.openWorkspaceTab(state.drawerOpen ? state.drawerTab : 'code');
+  });
+
+  // Model & Thinking Effort Dropdown
+  document.getElementById('btnModelPicker').addEventListener('click', (e) => togglePopover('modelDropdown', e));
+  document.querySelectorAll('[data-model]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveSettings({ model: btn.getAttribute('data-model') });
+      closeAllPopovers();
+    });
+  });
+  document.querySelectorAll('[data-effort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveSettings({ thinkingEffort: btn.getAttribute('data-effort') });
+      closeAllPopovers();
+    });
+  });
+
+  // Execution Mode (Turbo / Balanced / Plan) & Web Search
+  document.getElementById('btnExecutionMode').addEventListener('click', (e) => togglePopover('execModeDropdown', e));
+  document.querySelectorAll('[data-exec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveSettings({ execMode: btn.getAttribute('data-exec') });
+      closeAllPopovers();
+    });
+  });
+  document.getElementById('toggleSearchGrounding').addEventListener('change', (e) => {
+    saveSettings({ searchGrounding: e.target.checked });
+  });
+
+  // Attach local file right from composer '+'
+  document.getElementById('composerFileUpload').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    for (const file of files) {
+      const text = await file.text();
+      upsertFile(file.name, text, { select: false });
+      if (!state.attachedFiles.includes(file.name)) {
+        state.attachedFiles.push(file.name);
+      }
+    }
+    e.target.value = '';
+    if (files.length > 0) {
+      chatCtrl.renderAttachedChips();
+      editorCtrl.renderAll();
+      previewCtrl.scheduleRefresh(150);
+      showToast(`Attached ${files.length} file${files.length > 1 ? 's' : ''} to workspace`, 'success');
+    }
+  });
+
+  // Top-right More Menu & Export Actions
+  document.getElementById('btnMoreMenu').addEventListener('click', (e) => togglePopover('moreDropdown', e));
+  document.getElementById('btnExportZip').addEventListener('click', () => { closeAllPopovers(); exportZipNow(); });
+  document.getElementById('btnExportHtml').addEventListener('click', () => {
+    closeAllPopovers();
     const proj = getActiveProject();
-    const next = prompt('Rename workspace project:', proj.name);
+    const html = bundleWorkspaceHtml(proj.files, { includeBridge: false });
+    triggerDownload(new Blob([html], { type: 'text/html; charset=utf-8' }), `${slugifyFilename(proj.name, 'flux')}.html`);
+    showToast('Exported standalone .html bundle', 'success');
+  });
+  document.getElementById('btnExportJson').addEventListener('click', () => {
+    closeAllPopovers();
+    const proj = getActiveProject();
+    triggerDownload(new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' }), `${slugifyFilename(proj.name, 'flux')}-backup.json`);
+    showToast('Exported project JSON backup', 'success');
+  });
+  document.getElementById('btnMenuRenameProject').addEventListener('click', () => {
+    closeAllPopovers();
+    const proj = getActiveProject();
+    const next = prompt('Rename project:', proj.name);
     if (next && next.trim()) {
       renameActiveProject(next);
       showToast(`Renamed project to "${next.trim()}"`, 'success');
     }
   });
-
-  modelSelect.addEventListener('change', (e) => {
-    saveSettings({ model: e.target.value });
-  });
-
-  toggleSearch.addEventListener('change', (e) => {
-    saveSettings({ searchGrounding: e.target.checked });
-  });
-
-  document.getElementById('btnNewChat').addEventListener('click', () => {
-    if (state.isGenerating) stopAgentRun();
-    resetChat();
-    showToast('Started fresh agent conversation', 'success');
-  });
-
-  document.getElementById('btnStopAgent').addEventListener('click', stopAgentRun);
-
-  // Layout Mode Switcher
-  const workspaceGrid = document.getElementById('workspaceGrid');
-  document.querySelectorAll('[data-layout]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mode = btn.getAttribute('data-layout');
-      workspaceGrid.className = `workspace-main layout-${mode}`;
-      document.querySelectorAll('[data-layout]').forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle('active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-    });
-  });
-
-  // Theme Toggle
-  document.getElementById('btnThemeToggle').addEventListener('click', () => {
+  document.getElementById('btnMenuToggleTheme').addEventListener('click', () => {
+    closeAllPopovers();
     saveSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' });
   });
 
-  // Export Menu
-  const exportMenu = document.getElementById('exportDropdown');
-  const btnExportMenu = document.getElementById('btnExportMenu');
-  btnExportMenu.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isHidden = exportMenu.classList.toggle('hidden');
-    btnExportMenu.setAttribute('aria-expanded', String(!isHidden));
-  });
-  document.addEventListener('click', () => exportMenu.classList.add('hidden'));
-
-  document.getElementById('btnExportZip').addEventListener('click', () => {
-    const proj = getActiveProject();
-    const blob = buildZipBlob(proj.files);
-    triggerDownload(blob, `${slugifyFilename(proj.name)}.zip`);
-    showToast('Downloaded project .zip archive', 'success');
-  });
-
-  document.getElementById('btnExportHtml').addEventListener('click', () => {
-    const proj = getActiveProject();
-    const html = bundleWorkspaceHtml(proj.files, { includeBridge: false });
-    const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
-    triggerDownload(blob, `${slugifyFilename(proj.name)}.html`);
-    showToast('Exported standalone .html bundle', 'success');
-  });
-
-  document.getElementById('btnExportJson').addEventListener('click', () => {
-    const proj = getActiveProject();
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
-    triggerDownload(blob, `${slugifyFilename(proj.name)}-backup.json`);
-    showToast('Exported workspace JSON backup', 'success');
-  });
-
-  // Settings Modal Wiring
+  // Settings Modal
   document.getElementById('btnOpenSettings').addEventListener('click', openSettingsModal);
   document.getElementById('btnApiStatus').addEventListener('click', openSettingsModal);
 
@@ -306,18 +542,19 @@ function bootstrap() {
   document.getElementById('btnClearApiKey').addEventListener('click', () => {
     inputApiKey.value = '';
     saveSettings({ apiKey: '' });
-    showToast('Removed local Gemini API key', 'success');
+    showToast('Cleared local override key', 'success');
   });
 
   document.getElementById('btnSaveSettings').addEventListener('click', () => {
     saveSettings({
+      displayName: document.getElementById('inputDisplayName').value.trim(),
       apiKey: inputApiKey.value.trim(),
       model: document.getElementById('settingsModelSelect').value,
       apiVersion: document.getElementById('settingsApiVersion').value,
       thinkingSummaries: document.getElementById('settingsThinking').checked
     });
     closeModal('settingsModal');
-    showToast('Settings saved', 'success');
+    showToast('Flux settings saved', 'success');
   });
 
   document.getElementById('btnTestKey').addEventListener('click', async () => {
@@ -354,7 +591,7 @@ function bootstrap() {
     }
   });
 
-  // New Project Template Modal
+  // New Project Modal
   let selectedTemplateId = WORKSPACE_TEMPLATES[0].id;
   const templateGrid = document.getElementById('templateGrid');
   const inputNewProjectName = document.getElementById('inputNewProjectName');
@@ -365,11 +602,7 @@ function bootstrap() {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `template-card${tpl.id === selectedTemplateId ? ' selected' : ''}`;
-      card.innerHTML = `
-        <span class="template-card-title"></span>
-        <span class="template-card-desc"></span>
-        <span class="template-card-files"></span>
-      `;
+      card.innerHTML = `<span class="template-card-title"></span><span class="template-card-desc"></span><span class="template-card-files"></span>`;
       card.querySelector('.template-card-title').textContent = tpl.name;
       card.querySelector('.template-card-desc').textContent = tpl.description;
       card.querySelector('.template-card-files').textContent = Object.keys(tpl.files).join(' · ');
@@ -391,10 +624,172 @@ function bootstrap() {
   document.getElementById('btnConfirmNewProject').addEventListener('click', () => {
     const proj = createNewProject(selectedTemplateId, inputNewProjectName.value);
     closeModal('newProjectModal');
-    showToast(`Created workspace "${proj.name}"`, 'success');
+    showToast(`Created project "${proj.name}"`, 'success');
   });
 
-  // Close Modals on backdrop or close button
+  // Automations Modal
+  function renderAutomations() {
+    const list = document.getElementById('automationsList');
+    list.innerHTML = '';
+    for (const auto of state.automations) {
+      const card = document.createElement('div');
+      card.className = 'feature-card';
+      card.innerHTML = `
+        <div class="feature-card-info">
+          <span class="feature-card-title"></span>
+          <span class="feature-card-desc"></span>
+        </div>
+        <button type="button" class="btn btn-primary btn-xs">Run</button>
+      `;
+      card.querySelector('.feature-card-title').textContent = auto.title;
+      card.querySelector('.feature-card-desc').textContent = auto.description;
+      card.querySelector('button').addEventListener('click', () => {
+        closeModal('automationsModal');
+        runPromptFlow(auto.prompt);
+      });
+      list.appendChild(card);
+    }
+  }
+
+  document.getElementById('btnOpenAutomations').addEventListener('click', () => {
+    renderAutomations();
+    openModal('automationsModal');
+  });
+
+  document.getElementById('btnAddAutomation').addEventListener('click', () => {
+    const title = prompt('Automation name (e.g. Build REST API UI):');
+    if (!title?.trim()) return;
+    const promptText = prompt('Prompt instructions to run:');
+    if (!promptText?.trim()) return;
+    addCustomAutomation(title, promptText);
+    renderAutomations();
+    showToast('Saved custom automation', 'success');
+  });
+
+  // Plugins Modal
+  function renderPlugins() {
+    const list = document.getElementById('pluginsList');
+    const plugins = [
+      {
+        title: 'Google Gemini Interactions API',
+        desc: hasConfiguredGeminiKey()
+          ? 'Connected — Streaming reasoning & autonomous file tools active.'
+          : 'Configure API key in Settings to activate.',
+        actionLabel: 'Configure',
+        onClick: () => { closeModal('pluginsModal'); openSettingsModal(); }
+      },
+      {
+        title: 'Live Google Search Grounding',
+        desc: 'Grounds coding answers and API docs with real-time web search.',
+        actionLabel: state.settings.searchGrounding ? 'Enabled' : 'Enable',
+        onClick: () => {
+          saveSettings({ searchGrounding: !state.settings.searchGrounding });
+          renderPlugins();
+        }
+      },
+      {
+        title: 'Sandboxed Live Web Preview',
+        desc: 'Bundles HTML/CSS/JS files in real time with console error capture.',
+        actionLabel: 'Open Preview',
+        onClick: () => { closeModal('pluginsModal'); drawerCtrl.openWorkspaceTab('preview'); }
+      },
+      {
+        title: 'Project ZIP & HTML Exporter',
+        desc: 'Package your Flux project as a portable .zip or standalone .html file.',
+        actionLabel: 'Export ZIP',
+        onClick: () => { closeModal('pluginsModal'); exportZipNow(); }
+      }
+    ];
+    list.innerHTML = '';
+    for (const pl of plugins) {
+      const card = document.createElement('div');
+      card.className = 'feature-card';
+      card.innerHTML = `
+        <div class="feature-card-info">
+          <span class="feature-card-title"></span>
+          <span class="feature-card-desc"></span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs"></button>
+      `;
+      card.querySelector('.feature-card-title').textContent = pl.title;
+      card.querySelector('.feature-card-desc').textContent = pl.desc;
+      card.querySelector('button').textContent = pl.actionLabel;
+      card.querySelector('button').addEventListener('click', pl.onClick);
+      list.appendChild(card);
+    }
+  }
+
+  document.getElementById('btnOpenPlugins').addEventListener('click', () => {
+    renderPlugins();
+    openModal('pluginsModal');
+  });
+
+  // Quick Search Modal (Cmd+K)
+  const searchInput = document.getElementById('quickSearchInput');
+  const searchResults = document.getElementById('quickSearchResults');
+
+  function renderQuickSearch(query = '') {
+    const q = query.trim().toLowerCase();
+    searchResults.innerHTML = '';
+    const rows = [];
+
+    for (const p of state.projects) {
+      for (const c of p.conversations) {
+        if (c.messages.length === 0) continue;
+        if (!q || c.title.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) {
+          rows.push({
+            label: c.title,
+            desc: `Conversation · ${p.name}`,
+            action: () => selectConversation(p.id, c.id)
+          });
+        }
+      }
+      for (const f of Object.keys(p.files)) {
+        if (!q || f.toLowerCase().includes(q)) {
+          rows.push({
+            label: f,
+            desc: `File · ${p.name}`,
+            action: () => {
+              setActiveProject(p.id);
+              setActiveFile(f);
+              drawerCtrl.openWorkspaceTab('code');
+            }
+          });
+        }
+      }
+    }
+
+    if (rows.length === 0) {
+      searchResults.innerHTML = '<div class="console-empty">No matching conversations or files.</div>';
+      return;
+    }
+
+    for (const item of rows.slice(0, 14)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'suggestion-row';
+      btn.innerHTML = `<span class="suggestion-label"></span><span class="suggestion-desc"></span>`;
+      btn.querySelector('.suggestion-label').textContent = item.label;
+      btn.querySelector('.suggestion-desc').textContent = item.desc;
+      btn.addEventListener('click', () => {
+        closeModal('searchModal');
+        item.action();
+      });
+      searchResults.appendChild(btn);
+    }
+  }
+
+  const openQuickSearch = () => {
+    searchInput.value = '';
+    renderQuickSearch('');
+    openModal('searchModal');
+    setTimeout(() => searchInput.focus(), 30);
+  };
+
+  document.getElementById('btnQuickSearch').addEventListener('click', openQuickSearch);
+  searchInput.addEventListener('input', () => renderQuickSearch(searchInput.value));
+
+  // Modal close handlers & global click/keyboard shortcuts
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
   });
@@ -403,23 +798,30 @@ function bootstrap() {
       if (e.target === backdrop) backdrop.classList.add('hidden');
     });
   });
+  document.addEventListener('click', () => closeAllPopovers());
 
-  // Global keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openQuickSearch();
+    } else if (mod && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      btnToggleSidebar.click();
+    } else if (mod && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      drawerCtrl.setDrawerOpen(!state.drawerOpen);
+    } else if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       previewCtrl.refreshNow();
       showToast('Workspace saved & preview refreshed', 'success');
-    }
-    if (e.key === 'Escape') {
-      closeModal('settingsModal');
-      closeModal('newProjectModal');
-      exportMenu.classList.add('hidden');
+    } else if (e.key === 'Escape') {
+      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'searchModal'].forEach(closeModal);
+      closeAllPopovers();
     }
   });
 
-  initSplitPaneResizers();
-  fetchServerStatus().then(() => chatCtrl.renderMessages());
+  fetchServerStatus();
 }
 
 bootstrap();

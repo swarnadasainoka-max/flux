@@ -80,5 +80,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Aether IDE running at http://127.0.0.1:${PORT}`);
+  console.log(`Flux running at http://127.0.0.1:${PORT}`);
 });

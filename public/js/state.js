@@ -1,8 +1,9 @@
 import { WORKSPACE_TEMPLATES } from './templates.js';
 
-const STORAGE_PROJECTS_KEY = 'aether_ide_projects_v1';
-const STORAGE_SETTINGS_KEY = 'aether_ide_settings_v1';
-const STORAGE_ACTIVE_ID_KEY = 'aether_ide_active_project_v1';
+const STORAGE_PROJECTS_KEY = 'flux_projects_v2';
+const STORAGE_SETTINGS_KEY = 'flux_settings_v2';
+const STORAGE_ACTIVE_KEY = 'flux_active_v2';
+const STORAGE_AUTOMATIONS_KEY = 'flux_automations_v2';
 
 const listeners = new Map();
 
@@ -24,30 +25,74 @@ export function emit(event, payload) {
   }
 }
 
-function createProjectFromTemplate(templateId, customName) {
-  const tpl = WORKSPACE_TEMPLATES.find((t) => t.id === templateId) || WORKSPACE_TEMPLATES[0];
-  const files = { ...tpl.files };
-  const firstFile = Object.keys(files)[0] || 'index.html';
+export function createConversationObject(title = 'New Conversation') {
   return {
-    id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name: customName?.trim() || tpl.name,
-    files,
-    openTabs: [firstFile],
-    activeFile: firstFile,
+    id: `conv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    title,
     messages: [],
     previousInteractionId: null,
     updatedAt: Date.now()
   };
 }
 
+function createProjectFromTemplate(templateId, customName, icon = 'cloud') {
+  const tpl = WORKSPACE_TEMPLATES.find((t) => t.id === templateId) || WORKSPACE_TEMPLATES[0];
+  const files = { ...tpl.files };
+  const firstFile = Object.keys(files)[0] || 'index.html';
+  const initialConv = createConversationObject('New Conversation');
+  return {
+    id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: customName?.trim() || tpl.name,
+    icon,
+    branch: 'main',
+    files,
+    openTabs: [firstFile],
+    activeFile: firstFile,
+    conversations: [initialConv],
+    activeConversationId: initialConv.id,
+    updatedAt: Date.now()
+  };
+}
+
+const DEFAULT_AUTOMATIONS = [
+  {
+    id: 'auto_polish',
+    title: 'Polish UI & Responsive Design',
+    description: 'Audit spacing, typography, dark contrast, and mobile breakpoints across all workspace files.',
+    prompt: 'Inspect all files in this workspace, refine the typography, spacing, micro-interactions, and responsive mobile layout, and update the files cleanly.'
+  },
+  {
+    id: 'auto_dark_light',
+    title: 'Add Dark & Light Theme Switcher',
+    description: 'Add a persistent theme toggle button with smooth CSS variable transitions.',
+    prompt: 'Add a clean dark/light theme switcher button to the active app with localStorage persistence and accessible contrast in both themes.'
+  },
+  {
+    id: 'auto_debug',
+    title: 'Code Audit & Bug Fix Sweep',
+    description: 'Review JavaScript and HTML for edge cases, accessibility issues, and runtime errors.',
+    prompt: 'Read all files in this project, check for bugs, broken event listeners, accessibility issues, or edge cases, and patch any problems you find.'
+  },
+  {
+    id: 'auto_landing',
+    title: 'Generate Modern Product Landing Page',
+    description: 'Turn the current workspace into a crisp, responsive SaaS landing page with interactive features.',
+    prompt: 'Redesign this workspace into a modern, interactive product landing page with a hero, interactive pricing toggle, feature highlights, and smooth animations.'
+  }
+];
+
 function loadSettings() {
   const defaults = {
+    displayName: 'JETHA',
     apiKey: '',
     model: 'gemini-helium',
+    thinkingEffort: 'high',
     apiVersion: 'v1',
     thinkingSummaries: true,
-    theme: 'dark',
-    searchGrounding: false
+    envMode: 'Remote',
+    execMode: 'Turbo',
+    searchGrounding: false,
+    theme: 'dark'
   };
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
@@ -64,35 +109,88 @@ function loadProjects() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
+        // Ensure every project has conversations
+        for (const p of parsed) {
+          if (!Array.isArray(p.conversations) || p.conversations.length === 0) {
+            const c = createConversationObject('New Conversation');
+            p.conversations = [c];
+            p.activeConversationId = c.id;
+          }
+        }
         return parsed;
       }
     }
   } catch {
-    // Fallback to initial workspace
+    // Fallback
   }
-  return [createProjectFromTemplate('launchpad', 'Aether Launchpad')];
+  return [createProjectFromTemplate('launchpad', 'Flux', 'cloud')];
+}
+
+function loadAutomations() {
+  try {
+    const raw = localStorage.getItem(STORAGE_AUTOMATIONS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Fallback
+  }
+  return DEFAULT_AUTOMATIONS;
 }
 
 export const state = {
   projects: loadProjects(),
   activeProjectId: null,
+  activeConversationId: null,
   settings: loadSettings(),
+  automations: loadAutomations(),
   hasServerKey: false,
   isGenerating: false,
-  consoleLogs: []
+  drawerOpen: false,
+  drawerTab: 'preview',
+  attachedFiles: [],
+  consoleLogs: [],
+  navHistory: [],
+  navIndex: -1
 };
 
-const savedActiveId = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
-state.activeProjectId = state.projects.some((p) => p.id === savedActiveId)
-  ? savedActiveId
-  : state.projects[0].id;
+// Always start on a clean New Conversation on fresh page load if existing active has none, or restore active project
+const savedActive = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_ACTIVE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+})();
+
+const initialProject =
+  state.projects.find((p) => p.id === savedActive.projectId) || state.projects[0];
+state.activeProjectId = initialProject.id;
+
+// Ensure landing opens to a clean New Conversation experience!
+let emptyConv = initialProject.conversations.find((c) => c.messages.length === 0);
+if (!emptyConv) {
+  emptyConv = createConversationObject('New Conversation');
+  initialProject.conversations.unshift(emptyConv);
+}
+initialProject.activeConversationId = emptyConv.id;
+state.activeConversationId = emptyConv.id;
+state.navHistory = [{ projectId: initialProject.id, conversationId: emptyConv.id }];
+state.navIndex = 0;
 
 export function saveProjects() {
   try {
     localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(state.projects));
-    localStorage.setItem(STORAGE_ACTIVE_ID_KEY, state.activeProjectId);
+    localStorage.setItem(
+      STORAGE_ACTIVE_KEY,
+      JSON.stringify({
+        projectId: state.activeProjectId,
+        conversationId: state.activeConversationId
+      })
+    );
   } catch (err) {
-    console.warn('Could not persist projects to localStorage:', err);
+    console.warn('Failed to persist Flux projects:', err);
   }
 }
 
@@ -101,29 +199,130 @@ export function saveSettings(patch = {}) {
   try {
     localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(state.settings));
   } catch (err) {
-    console.warn('Could not persist settings to localStorage:', err);
+    console.warn('Failed to persist Flux settings:', err);
   }
   emit('settings:change', state.settings);
+}
+
+export function saveAutomations() {
+  try {
+    localStorage.setItem(STORAGE_AUTOMATIONS_KEY, JSON.stringify(state.automations));
+  } catch {
+    // Ignore
+  }
+  emit('automations:change', state.automations);
+}
+
+export function addCustomAutomation(title, prompt) {
+  const item = {
+    id: `auto_${Date.now()}`,
+    title: title.trim(),
+    description: prompt.trim().slice(0, 110),
+    prompt: prompt.trim()
+  };
+  state.automations.unshift(item);
+  saveAutomations();
+  return item;
 }
 
 export function getActiveProject() {
   return state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0];
 }
 
-export function setActiveProject(projectId) {
-  if (!state.projects.some((p) => p.id === projectId)) return;
-  state.activeProjectId = projectId;
+export function getActiveConversation() {
+  const proj = getActiveProject();
+  return (
+    proj.conversations.find((c) => c.id === state.activeConversationId) ||
+    proj.conversations[0]
+  );
+}
+
+function pushHistory(projectId, conversationId) {
+  const curr = state.navHistory[state.navIndex];
+  if (curr && curr.projectId === projectId && curr.conversationId === conversationId) return;
+  state.navHistory = state.navHistory.slice(0, state.navIndex + 1);
+  state.navHistory.push({ projectId, conversationId });
+  state.navIndex = state.navHistory.length - 1;
+  emit('nav:change');
+}
+
+export function navigateBack() {
+  if (state.navIndex <= 0) return;
+  state.navIndex -= 1;
+  const entry = state.navHistory[state.navIndex];
+  selectConversation(entry.projectId, entry.conversationId, { recordHistory: false });
+  emit('nav:change');
+}
+
+export function navigateForward() {
+  if (state.navIndex >= state.navHistory.length - 1) return;
+  state.navIndex += 1;
+  const entry = state.navHistory[state.navIndex];
+  selectConversation(entry.projectId, entry.conversationId, { recordHistory: false });
+  emit('nav:change');
+}
+
+export function selectConversation(projectId, conversationId, { recordHistory = true } = {}) {
+  const proj = state.projects.find((p) => p.id === projectId);
+  if (!proj) return;
+  const conv = proj.conversations.find((c) => c.id === conversationId) || proj.conversations[0];
+  if (!conv) return;
+
+  const projectChanged = state.activeProjectId !== proj.id;
+  state.activeProjectId = proj.id;
+  state.activeConversationId = conv.id;
+  proj.activeConversationId = conv.id;
+  if (recordHistory) pushHistory(proj.id, conv.id);
+
   saveProjects();
-  emit('project:change', getActiveProject());
+  if (projectChanged) {
+    emit('project:change', proj);
+  }
+  emit('conversation:change', conv);
+  emit('projects:list', state.projects);
+}
+
+export function startNewConversation(projectId = state.activeProjectId) {
+  const proj = state.projects.find((p) => p.id === projectId) || getActiveProject();
+  // Reuse existing empty conversation at top if already blank
+  const existingEmpty = proj.conversations.find((c) => c.messages.length === 0);
+  let targetConv = existingEmpty;
+  if (!targetConv) {
+    targetConv = createConversationObject('New Conversation');
+    proj.conversations.unshift(targetConv);
+  }
+  selectConversation(proj.id, targetConv.id);
+  return targetConv;
+}
+
+export function deleteConversation(projectId, conversationId) {
+  const proj = state.projects.find((p) => p.id === projectId);
+  if (!proj) return;
+  proj.conversations = proj.conversations.filter((c) => c.id !== conversationId);
+  if (proj.conversations.length === 0) {
+    const fresh = createConversationObject('New Conversation');
+    proj.conversations.push(fresh);
+  }
+  if (state.activeConversationId === conversationId) {
+    selectConversation(proj.id, proj.conversations[0].id);
+  } else {
+    saveProjects();
+    emit('projects:list', state.projects);
+  }
+}
+
+export function setActiveProject(projectId) {
+  const proj = state.projects.find((p) => p.id === projectId);
+  if (!proj) return;
+  const targetConvId = proj.activeConversationId || proj.conversations[0]?.id;
+  selectConversation(proj.id, targetConvId);
 }
 
 export function createNewProject(templateId, name) {
-  const proj = createProjectFromTemplate(templateId, name);
+  const proj = createProjectFromTemplate(templateId, name, 'folder');
   state.projects.unshift(proj);
-  state.activeProjectId = proj.id;
-  saveProjects();
+  selectConversation(proj.id, proj.activeConversationId);
   emit('projects:list', state.projects);
-  emit('project:change', proj);
   return proj;
 }
 
@@ -190,14 +389,17 @@ export function deleteFile(path) {
   return true;
 }
 
-export function resetChat() {
-  const proj = getActiveProject();
-  proj.messages = [];
-  proj.previousInteractionId = null;
-  saveProjects();
-  emit('chat:change', proj.messages);
-}
-
 export function hasConfiguredGeminiKey() {
   return Boolean(state.settings.apiKey?.trim() || state.hasServerKey);
+}
+
+export function formatRelativeTime(timestamp) {
+  const diff = Math.max(0, Date.now() - Number(timestamp || Date.now()));
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d`;
 }

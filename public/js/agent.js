@@ -1,6 +1,7 @@
 import {
   deleteFile,
   emit,
+  getActiveConversation,
   getActiveProject,
   hasConfiguredGeminiKey,
   saveProjects,
@@ -10,43 +11,59 @@ import {
 
 const MAX_AGENT_STEPS = 10;
 
-const SYSTEM_INSTRUCTION = `You are Aether, an elite autonomous AI coding agent inside Aether IDE (an Antigravity-inspired web workspace).
-You have live tools to inspect, create, update, patch, search, and delete files in the user's browser workspace, and changes immediately hot-reload in the Live Preview pane.
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding agent inside the Flux workspace (an Antigravity-inspired AI engineering studio).
+You have live workspace tools to inspect, create, update, patch, search, and delete files in the user's project, and every change immediately hot-reloads in the Live Preview drawer.
 
 Guidelines:
-- Always inspect existing files with list_files or read_file before making non-trivial edits so you match the codebase cleanly.
-- Use write_file or patch_file to apply complete, working, production-quality code changes directly to the workspace rather than only pasting snippets in chat.
-- Build modern, responsive, polished HTML/CSS/Vanilla JS web apps (clean typography, strong visual hierarchy, crisp interactions, zero broken links or placeholder stubs).
-- Reference local stylesheets/scripts relatively (e.g. href="styles.css", src="app.js") so the live preview bundler resolves them cleanly.
-- If the user asks in Sinhala or Singlish (e.g., "meka hadanna", "color change karanna"), reply warmly in matching Singlish/English while writing clean, idiomatic code.
-- Keep your final summary concise and mention which files you created or updated.`;
+- For coding, UI, or web app requests, inspect existing files with list_files or read_file when relevant, then apply clean, complete, production-ready changes using write_file or patch_file rather than only pasting code in chat.
+- For casual conversation, questions, explanations, or brainstorming, respond directly and concisely without unnecessary file edits.
+- Build modern, responsive, refined HTML/CSS/Vanilla JS apps with clean typography, crisp hierarchy, and smooth interactions. Keep stylesheet/script references relative (href="styles.css", src="app.js").
+- If the user writes in Sinhala or Singlish, reply warmly in matching Singlish/English while writing clean, idiomatic code.
+- Keep your final summary concise and clearly mention the files you created or updated.`;
 
-function buildToolDeclarations(includeGoogleSearch = false) {
-  const tools = [
+const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
+
+const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files using list_files, read_file, and search_files, but do NOT modify files yet. Present a clear, concise implementation plan and wait for the user's go-ahead.`;
+
+function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
+  if (envMode === 'Chat') {
+    return includeGoogleSearch ? [{ type: 'google_search' }] : [];
+  }
+
+  const readOnlyTools = [
     {
       type: 'function',
       name: 'list_files',
-      description: 'List all files currently in the active Aether IDE workspace along with their sizes.',
-      parameters: {
-        type: 'object',
-        properties: {}
-      }
+      description: 'List all files currently in the active Flux project workspace.',
+      parameters: { type: 'object', properties: {} }
     },
     {
       type: 'function',
       name: 'read_file',
-      description: 'Read the full text contents of a file in the workspace.',
+      description: 'Read the full text contents of a file in the active workspace.',
       parameters: {
         type: 'object',
         properties: {
-          path: {
-            type: 'string',
-            description: 'Relative file path (e.g. index.html, styles.css, app.js)'
-          }
+          path: { type: 'string', description: 'Relative file path (e.g. index.html)' }
         },
         required: ['path']
       }
     },
+    {
+      type: 'function',
+      name: 'search_files',
+      description: 'Search across workspace files for a case-insensitive text substring.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search text' }
+        },
+        required: ['query']
+      }
+    }
+  ];
+
+  const writeTools = [
     {
       type: 'function',
       name: 'write_file',
@@ -54,14 +71,8 @@ function buildToolDeclarations(includeGoogleSearch = false) {
       parameters: {
         type: 'object',
         properties: {
-          path: {
-            type: 'string',
-            description: 'Relative file path to create or overwrite (e.g. index.html)'
-          },
-          content: {
-            type: 'string',
-            description: 'Full file content to write'
-          }
+          path: { type: 'string', description: 'Relative file path (e.g. index.html, styles.css, app.js)' },
+          content: { type: 'string', description: 'Full file content to write' }
         },
         required: ['path', 'content']
       }
@@ -69,13 +80,13 @@ function buildToolDeclarations(includeGoogleSearch = false) {
     {
       type: 'function',
       name: 'patch_file',
-      description: 'Replace an exact target substring inside an existing file with replacement content.',
+      description: 'Replace an exact target snippet inside an existing file with replacement text.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Relative file path to edit' },
-          target: { type: 'string', description: 'Exact existing text to replace' },
-          replacement: { type: 'string', description: 'New text to substitute in place of target' }
+          target: { type: 'string', description: 'Exact substring to replace' },
+          replacement: { type: 'string', description: 'Replacement text' }
         },
         required: ['path', 'target', 'replacement']
       }
@@ -91,21 +102,10 @@ function buildToolDeclarations(includeGoogleSearch = false) {
         },
         required: ['path']
       }
-    },
-    {
-      type: 'function',
-      name: 'search_files',
-      description: 'Search across all workspace files for a text substring (case-insensitive).',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Text to search for across workspace files' }
-        },
-        required: ['query']
-      }
     }
   ];
 
+  const tools = execMode === 'Plan' ? [...readOnlyTools] : [...readOnlyTools, ...writeTools];
   if (includeGoogleSearch) {
     tools.push({ type: 'google_search' });
   }
@@ -149,21 +149,15 @@ function executeWorkspaceTool(name, args = {}) {
     const target = String(args.target ?? '');
     const replacement = String(args.replacement ?? '');
     if (!target || !existing.includes(target)) {
-      return {
-        ok: false,
-        error: `Target snippet not found in ${clean}. Use read_file first or write_file to replace the full file.`
-      };
+      return { ok: false, error: `Target snippet not found in ${clean}.` };
     }
-    const updated = existing.replace(target, replacement);
-    upsertFile(clean, updated, { select: true, source: 'agent' });
+    upsertFile(clean, existing.replace(target, replacement), { select: true, source: 'agent' });
     return { ok: true, path: clean, replaced: true };
   }
 
   if (name === 'delete_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) {
-      return { ok: false, error: `File not found: ${clean}` };
-    }
+    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     deleteFile(clean);
     return { ok: true, deleted: clean };
   }
@@ -172,12 +166,13 @@ function executeWorkspaceTool(name, args = {}) {
     const query = String(args.query || '').toLowerCase();
     const matches = [];
     for (const [path, content] of Object.entries(proj.files)) {
-      const lines = String(content || '').split('\n');
-      lines.forEach((line, idx) => {
-        if (line.toLowerCase().includes(query)) {
-          matches.push({ path, line: idx + 1, text: line.trim().slice(0, 140) });
-        }
-      });
+      String(content || '')
+        .split('\n')
+        .forEach((line, idx) => {
+          if (line.toLowerCase().includes(query)) {
+            matches.push({ path, line: idx + 1, text: line.trim().slice(0, 140) });
+          }
+        });
     }
     return { ok: true, query: args.query, matches: matches.slice(0, 40) };
   }
@@ -185,9 +180,6 @@ function executeWorkspaceTool(name, args = {}) {
   return { ok: false, error: `Unknown tool: ${name}` };
 }
 
-/**
- * Parse SSE stream from /api/gemini (Gemini Interactions API v1 / v1beta).
- */
 async function streamInteraction({ payload, signal, onEvent }) {
   const headers = { 'Content-Type': 'application/json' };
   if (state.settings.apiKey?.trim()) {
@@ -235,12 +227,10 @@ async function streamInteraction({ payload, signal, onEvent }) {
       if (dataLines.length === 0) continue;
       const rawData = dataLines.join('\n').trim();
       if (!rawData || rawData === '[DONE]') continue;
-
       try {
-        const parsed = JSON.parse(rawData);
-        onEvent(parsed);
+        onEvent(JSON.parse(rawData));
       } catch {
-        // Ignore malformed partial SSE frame
+        // Ignore partial chunk
       }
     }
   }
@@ -255,10 +245,12 @@ export function stopAgentRun() {
   }
 }
 
-/**
- * Runs an autonomous multi-turn Gemini Interactions API coding loop.
- */
-export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
+function makeConversationTitle(prompt) {
+  const cleaned = prompt.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 32 ? `${cleaned.slice(0, 32)}...` : cleaned || 'Conversation';
+}
+
+export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpenPreview } = {}) {
   const prompt = String(userPrompt || '').trim();
   if (!prompt || state.isGenerating) return;
 
@@ -268,13 +260,26 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
   }
 
   const proj = getActiveProject();
+  const conv = getActiveConversation();
+
+  if (conv.messages.length === 0) {
+    conv.title = makeConversationTitle(prompt);
+  }
+  conv.updatedAt = Date.now();
+  proj.updatedAt = Date.now();
+
   state.isGenerating = true;
   emit('agent:status', { isGenerating: true });
+
+  const mentionedFiles = [...state.attachedFiles];
+  state.attachedFiles = [];
+  emit('attachments:change');
 
   const userMsg = {
     id: `msg_${Date.now()}_u`,
     role: 'user',
     text: prompt,
+    attachments: mentionedFiles,
     createdAt: Date.now()
   };
 
@@ -285,27 +290,54 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
     thought: '',
     text: '',
     toolCalls: [],
+    modifiedFiles: [],
     usage: null,
     error: null,
     streaming: true,
     createdAt: Date.now()
   };
 
-  proj.messages.push(userMsg, assistantMsg);
+  conv.messages.push(userMsg, assistantMsg);
   saveProjects();
-  emit('chat:change', proj.messages);
+  emit('projects:list', state.projects);
+  emit('chat:change', conv.messages);
 
   activeAbortController = new AbortController();
   const signal = activeAbortController.signal;
 
-  const fileListSummary = Object.keys(proj.files).join(', ');
-  const contextualInput = `[Workspace: "${proj.name}" | Active file: "${proj.activeFile}" | Files: ${fileListSummary}]\n\n${prompt}`;
+  const envMode = state.settings.envMode || 'Remote';
+  const execMode = state.settings.execMode || 'Turbo';
+  const systemInstruction =
+    envMode === 'Chat'
+      ? SYSTEM_INSTRUCTION_CHAT
+      : execMode === 'Plan'
+        ? SYSTEM_INSTRUCTION_PLAN
+        : SYSTEM_INSTRUCTION_AGENT;
+
+  let contextualInput = prompt;
+  if (envMode !== 'Chat') {
+    const fileListSummary = Object.keys(proj.files).join(', ');
+    let attachedSnippet = '';
+    for (const f of mentionedFiles) {
+      if (f in proj.files) {
+        attachedSnippet += `\n\n--- Mentioned file: ${f} ---\n${proj.files[f].slice(0, 6000)}`;
+      }
+    }
+    contextualInput = `[Project: "${proj.name}" | Branch: ${proj.branch || 'main'} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
+  }
 
   let currentInput = contextualInput;
-  let currentInteractionId = proj.previousInteractionId || undefined;
+  let currentInteractionId = conv.previousInteractionId || undefined;
   let totalTokensAccum = null;
+  let anyFileModified = false;
 
   try {
+    const tools = buildToolDeclarations({
+      envMode,
+      execMode,
+      includeGoogleSearch: Boolean(state.settings.searchGrounding)
+    });
+
     for (let stepTurn = 0; stepTurn < MAX_AGENT_STEPS; stepTurn++) {
       const pendingCallsByIndex = new Map();
       let completedInteractionId = null;
@@ -315,13 +347,16 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
       if (state.settings.thinkingSummaries) {
         generationConfig.thinking_summaries = 'auto';
       }
+      if (state.settings.thinkingEffort) {
+        generationConfig.thinking_level = state.settings.thinkingEffort;
+      }
 
       const payload = {
         model: state.settings.model,
         apiVersion: state.settings.apiVersion || 'v1',
         input: currentInput,
-        system_instruction: SYSTEM_INSTRUCTION,
-        tools: buildToolDeclarations(Boolean(state.settings.searchGrounding)),
+        system_instruction: systemInstruction,
+        tools: tools.length > 0 ? tools : undefined,
         generation_config: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
         previous_interaction_id: currentInteractionId,
         stream: true
@@ -349,7 +384,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
               };
               pendingCallsByIndex.set(event.index, callObj);
               assistantMsg.toolCalls.push(callObj);
-              emit('chat:change', proj.messages);
+              emit('chat:change', conv.messages);
             } else if (step.type === 'google_search_call') {
               const searchObj = {
                 id: step.id || `search_${event.index}`,
@@ -360,7 +395,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
               };
               pendingCallsByIndex.set(event.index, searchObj);
               assistantMsg.toolCalls.push(searchObj);
-              emit('chat:change', proj.messages);
+              emit('chat:change', conv.messages);
             }
           } else if (type === 'step.delta') {
             const delta = event.delta || {};
@@ -368,12 +403,12 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
               const t = delta.content?.text || delta.text || '';
               if (t) {
                 assistantMsg.thought += t;
-                emit('chat:change', proj.messages);
+                emit('chat:change', conv.messages);
               }
             } else if (delta.type === 'text') {
               if (delta.text) {
                 assistantMsg.text += delta.text;
-                emit('chat:change', proj.messages);
+                emit('chat:change', conv.messages);
               }
             } else if (delta.type === 'arguments_delta') {
               const callObj = pendingCallsByIndex.get(event.index);
@@ -387,19 +422,13 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
                 searchObj.target = q;
                 searchObj.status = 'done';
                 searchObj.summary = 'Grounded';
-                emit('chat:change', proj.messages);
+                emit('chat:change', conv.messages);
               }
             }
           } else if (type === 'interaction.completed') {
-            if (event.interaction?.id) {
-              completedInteractionId = event.interaction.id;
-            }
-            if (event.interaction?.status) {
-              completedStatus = event.interaction.status;
-            }
-            if (event.interaction?.usage) {
-              totalTokensAccum = event.interaction.usage;
-            }
+            if (event.interaction?.id) completedInteractionId = event.interaction.id;
+            if (event.interaction?.status) completedStatus = event.interaction.status;
+            if (event.interaction?.usage) totalTokensAccum = event.interaction.usage;
           } else if (type === 'error' || event.error) {
             throw new Error(event.error?.message || event.message || 'Stream error from Gemini');
           }
@@ -408,10 +437,9 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
 
       if (completedInteractionId) {
         currentInteractionId = completedInteractionId;
-        proj.previousInteractionId = completedInteractionId;
+        conv.previousInteractionId = completedInteractionId;
       }
 
-      // Collect function calls that need local workspace execution
       const functionCalls = Array.from(pendingCallsByIndex.values()).filter(
         (c) => c.name !== 'google_search'
       );
@@ -420,9 +448,8 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
         break;
       }
 
-      // Execute workspace tools and prepare function_result blocks for next turn
       const functionResults = [];
-      let mutatedWorkspace = false;
+      let mutatedTurn = false;
 
       for (const call of functionCalls) {
         let parsedArgs = call.initialArgs || {};
@@ -448,7 +475,11 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
           : 'Failed';
 
         if (['write_file', 'patch_file', 'delete_file'].includes(call.name) && result.ok) {
-          mutatedWorkspace = true;
+          mutatedTurn = true;
+          anyFileModified = true;
+          if (call.target && !assistantMsg.modifiedFiles.includes(call.target)) {
+            assistantMsg.modifiedFiles.push(call.target);
+          }
         }
 
         functionResults.push({
@@ -461,69 +492,79 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated } = {}) {
         });
       }
 
-      if (mutatedWorkspace && onWorkspaceUpdated) {
+      if (mutatedTurn && onWorkspaceUpdated) {
         onWorkspaceUpdated();
       }
-      emit('chat:change', proj.messages);
+      emit('chat:change', conv.messages);
 
       currentInput = functionResults;
     }
 
     assistantMsg.usage = totalTokensAccum;
+    if (anyFileModified && execMode === 'Turbo' && onAutoOpenPreview) {
+      onAutoOpenPreview();
+    }
   } catch (err) {
     if (err.name === 'AbortError') {
-      assistantMsg.text += (assistantMsg.text ? '\n\n' : '') + '_Generation stopped by user._';
+      assistantMsg.text += (assistantMsg.text ? '\n\n' : '') + '_Stopped by user._';
     } else {
       assistantMsg.error = err.message || 'Failed to communicate with Gemini API.';
     }
   } finally {
     assistantMsg.streaming = false;
+    conv.updatedAt = Date.now();
     state.isGenerating = false;
     activeAbortController = null;
     saveProjects();
-    emit('chat:change', proj.messages);
+    emit('chat:change', conv.messages);
+    emit('projects:list', state.projects);
     emit('agent:status', { isGenerating: false });
   }
 }
 
 /**
- * Interactive local demo run so visitors without an API key yet can experience
- * Aether's agentic workflow (thinking -> tool calls -> live code edit -> live preview).
+ * Interactive local demo triggered via `/demo` command.
  */
-export async function runInteractiveDemo({ onWorkspaceUpdated } = {}) {
+export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview } = {}) {
   if (state.isGenerating) return;
   const proj = getActiveProject();
+  const conv = getActiveConversation();
+
+  if (conv.messages.length === 0) {
+    conv.title = 'Build Focus Timer App';
+  }
   state.isGenerating = true;
   emit('agent:status', { isGenerating: true });
 
   const userMsg = {
     id: `msg_${Date.now()}_du`,
     role: 'user',
-    text: 'Build a sleek interactive Pomodoro Focus Timer with session tracking and keyboard shortcuts.',
+    text: 'Build a sleek interactive Pomodoro Focus Timer with session tracking and Spacebar shortcut.',
     createdAt: Date.now()
   };
 
   const assistantMsg = {
     id: `msg_${Date.now()}_da`,
     role: 'assistant',
-    model: 'Interactive Demo',
+    model: 'Flux Demo',
     thought: '',
     text: '',
     toolCalls: [],
+    modifiedFiles: [],
     usage: null,
     error: null,
     streaming: true,
     createdAt: Date.now()
   };
 
-  proj.messages.push(userMsg, assistantMsg);
-  emit('chat:change', proj.messages);
+  conv.messages.push(userMsg, assistantMsg);
+  emit('projects:list', state.projects);
+  emit('chat:change', conv.messages);
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-  assistantMsg.thought = 'Planning a responsive Pomodoro Focus Timer with Focus / Short Break / Long Break modes, circular SVG progress ring, Spacebar toggle, and completed session counter...';
-  emit('chat:change', proj.messages);
-  await wait(450);
+  assistantMsg.thought = 'Designing a minimalist Focus Timer with circular SVG ring, 25m / 5m / 15m presets, Spacebar shortcut, and completed session counter...';
+  emit('chat:change', conv.messages);
+  await wait(420);
 
   const demoFiles = {
     'index.html': `<!DOCTYPE html>
@@ -531,7 +572,7 @@ export async function runInteractiveDemo({ onWorkspaceUpdated } = {}) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aether Focus Timer</title>
+  <title>Flux Focus Timer</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -541,7 +582,6 @@ export async function runInteractiveDemo({ onWorkspaceUpdated } = {}) {
       <button class="mode-btn" data-mins="5">Short · 5m</button>
       <button class="mode-btn" data-mins="15">Long · 15m</button>
     </div>
-
     <div class="ring-wrap">
       <svg class="progress-ring" viewBox="0 0 220 220" width="220" height="220">
         <circle class="ring-bg" cx="110" cy="110" r="96" />
@@ -552,12 +592,10 @@ export async function runInteractiveDemo({ onWorkspaceUpdated } = {}) {
         <div id="stateLabel" class="state-label">Ready to focus</div>
       </div>
     </div>
-
     <div class="controls">
       <button id="btnStartPause" class="btn-primary">Start Session</button>
       <button id="btnReset" class="btn-secondary">Reset</button>
     </div>
-
     <div class="footer-stats">
       <span>Completed today: <strong id="sessionCount">0</strong></span>
       <span>Shortcut: <kbd>Space</kbd></span>
@@ -568,83 +606,39 @@ export async function runInteractiveDemo({ onWorkspaceUpdated } = {}) {
 </html>
 `,
     'styles.css': `* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  background: #0d1015;
-  color: #f1f5f9;
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-}
-.timer-shell {
-  width: min(380px, 92vw);
-  padding: 28px 24px;
-  border-radius: 18px;
-  background: #151921;
-  border: 1px solid rgba(255,255,255,0.09);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 22px;
-}
-.mode-tabs {
-  display: flex;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 10px;
-  background: #0d1015;
-  border: 1px solid rgba(255,255,255,0.07);
-}
-.mode-btn {
-  border: none;
-  background: transparent;
-  color: #94a3b8;
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 7px 11px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.mode-btn.active {
-  background: #1f2632;
-  color: #f8fafc;
-}
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #07080a; color: #eceff4; font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }
+.timer-shell { width: min(380px, 92vw); padding: 28px 24px; border-radius: 18px; background: #111317; border: 1px solid rgba(255,255,255,0.09); display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.mode-tabs { display: flex; gap: 6px; padding: 4px; border-radius: 10px; background: #07080a; border: 1px solid rgba(255,255,255,0.07); }
+.mode-btn { border: none; background: transparent; color: #9aa0ab; font-size: 12.5px; font-weight: 500; padding: 7px 11px; border-radius: 7px; cursor: pointer; }
+.mode-btn.active { background: #1d2129; color: #f8fafc; }
 .ring-wrap { position: relative; width: 220px; height: 220px; display: grid; place-items: center; }
 .progress-ring { transform: rotate(-90deg); }
 .ring-bg { fill: none; stroke: rgba(255,255,255,0.08); stroke-width: 8; }
 .ring-fg { fill: none; stroke: #10b981; stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset 0.35s ease; }
 .time-readout { position: absolute; text-align: center; }
 .clock { font-size: 46px; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.state-label { font-size: 12.5px; color: #94a3b8; margin-top: 2px; }
+.state-label { font-size: 12.5px; color: #9aa0ab; margin-top: 2px; }
 .controls { display: flex; gap: 10px; width: 100%; }
 .controls button { flex: 1; padding: 11px 14px; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
 .btn-primary { background: #10b981; color: #041d15; }
-.btn-secondary { background: #1c222d; color: #e2e8f0; border-color: rgba(255,255,255,0.09); }
-.footer-stats { width: 100%; display: flex; justify-content: space-between; font-size: 12px; color: #94a3b8; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 14px; }
-kbd { padding: 2px 6px; border-radius: 4px; background: #0d1015; border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-size: 11px; }
+.btn-secondary { background: #1b1f27; color: #e2e8f0; border-color: rgba(255,255,255,0.09); }
+.footer-stats { width: 100%; display: flex; justify-content: space-between; font-size: 12px; color: #9aa0ab; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 14px; }
+kbd { padding: 2px 6px; border-radius: 4px; background: #07080a; border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-size: 11px; }
 `,
     'app.js': `const ring = document.getElementById('ringProgress');
 const clockEl = document.getElementById('clockDisplay');
 const stateEl = document.getElementById('stateLabel');
 const btnStart = document.getElementById('btnStartPause');
 const sessionEl = document.getElementById('sessionCount');
-
 const CIRCUMFERENCE = 2 * Math.PI * 96;
 ring.style.strokeDasharray = CIRCUMFERENCE;
-
-let totalSeconds = 25 * 60;
-let remaining = totalSeconds;
-let running = false;
-let timerId = null;
-let sessions = 0;
+let totalSeconds = 25 * 60, remaining = totalSeconds, running = false, timerId = null, sessions = 0;
 
 function render() {
   const m = String(Math.floor(remaining / 60)).padStart(2, '0');
   const s = String(remaining % 60).padStart(2, '0');
   clockEl.textContent = \`\${m}:\${s}\`;
-  const ratio = 1 - remaining / totalSeconds;
-  ring.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - ratio));
+  ring.style.strokeDashoffset = String(CIRCUMFERENCE * (remaining / totalSeconds));
   btnStart.textContent = running ? 'Pause' : 'Start Session';
   stateEl.textContent = running ? 'Focus in progress' : 'Ready to focus';
 }
@@ -660,7 +654,6 @@ function toggle() {
         sessions += 1;
         sessionEl.textContent = String(sessions);
         remaining = totalSeconds;
-        console.log('Focus session completed! Total:', sessions);
       }
       render();
     }, 1000);
@@ -671,13 +664,7 @@ function toggle() {
 }
 
 btnStart.addEventListener('click', toggle);
-document.getElementById('btnReset').addEventListener('click', () => {
-  clearInterval(timerId);
-  running = false;
-  remaining = totalSeconds;
-  render();
-});
-
+document.getElementById('btnReset').addEventListener('click', () => { clearInterval(timerId); running = false; remaining = totalSeconds; render(); });
 document.querySelectorAll('.mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
@@ -689,45 +676,32 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
     render();
   });
 });
-
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space') {
-    e.preventDefault();
-    toggle();
-  }
-});
-
+window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); toggle(); } });
 render();
 `
   };
 
   for (const [path, content] of Object.entries(demoFiles)) {
-    const call = {
-      id: `demo_${path}`,
-      name: 'write_file',
-      target: path,
-      status: 'running',
-      summary: 'Writing...'
-    };
+    const call = { id: `demo_${path}`, name: 'write_file', target: path, status: 'running', summary: 'Writing...' };
     assistantMsg.toolCalls.push(call);
-    emit('chat:change', proj.messages);
-    await wait(320);
-
+    emit('chat:change', conv.messages);
+    await wait(280);
     upsertFile(path, content, { select: path === 'index.html', source: 'agent' });
     call.status = 'done';
     call.summary = `${content.split('\n').length} lines`;
+    assistantMsg.modifiedFiles.push(path);
     if (onWorkspaceUpdated) onWorkspaceUpdated();
-    emit('chat:change', proj.messages);
+    emit('chat:change', conv.messages);
   }
 
-  assistantMsg.text =
-    'Built the **Aether Focus Timer** across `index.html`, `styles.css`, and `app.js`.\n\n' +
-    '- Switch between **Focus (25m)**, **Short Break (5m)**, and **Long Break (15m)** modes.\n' +
-    '- Press **Spacebar** or click **Start Session** to animate the SVG ring and track completed sessions.\n\n' +
-    'Add your **Gemini API Key** in Settings to run custom prompts with `gemini-helium`, `gemini-4-neon`, or `gemini-4-carbon`.';
+  assistantMsg.text = 'Built the **Flux Focus Timer** across `index.html`, `styles.css`, and `app.js`. Use the card above or the top-right workspace button to inspect the live preview and source code.';
   assistantMsg.streaming = false;
+  conv.updatedAt = Date.now();
+  proj.updatedAt = Date.now();
   state.isGenerating = false;
   saveProjects();
-  emit('chat:change', proj.messages);
+  emit('chat:change', conv.messages);
+  emit('projects:list', state.projects);
   emit('agent:status', { isGenerating: false });
+  if (onAutoOpenPreview) onAutoOpenPreview();
 }
