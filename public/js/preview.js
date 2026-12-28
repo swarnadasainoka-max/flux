@@ -28,20 +28,32 @@ const CONSOLE_BRIDGE_SCRIPT = `
   window.addEventListener('unhandledrejection', (e) => {
     send('error', ['Unhandled Promise Rejection: ' + (e.reason?.message || e.reason)]);
   });
+  document.addEventListener('click', function(ev) {
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = (a.getAttribute('href') || '').trim();
+    if (!href || href.startsWith('#') || /^https?:|^mailto:|^tel:|^javascript:/i.test(href)) return;
+    if (/\.html?([?#].*)?$/i.test(href)) {
+      ev.preventDefault();
+      window.parent.postMessage({ type: 'flux-preview-nav', href }, '*');
+    }
+  }, true);
 })();
 </script>`;
 
 /**
  * Bundles virtual workspace files into a single self-contained HTML string
- * by inlining local CSS stylesheets and JS scripts referenced from index.html.
- * Also displays clean multi-language project info when non-HTML stacks are open.
+ * by inlining local CSS stylesheets, JS scripts, and local SVG assets referenced from the active HTML page.
+ * Supports multi-page navigation between workspace .html files!
  */
-export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
+export function bundleWorkspaceHtml(filesMap, { includeBridge = true, entryFile = '' } = {}) {
   const keys = Object.keys(filesMap || {});
   const fileCount = keys.length;
-  const htmlKey = 'index.html' in filesMap
-    ? 'index.html'
-    : keys.find((k) => k.endsWith('.html'));
+  const cleanEntry = String(entryFile || '').replace(/^(\.\.?\/)+/, '').replace(/^\/+/, '').split('?')[0].split('#')[0];
+  const htmlKey =
+    (cleanEntry && cleanEntry in filesMap ? cleanEntry : null) ||
+    ('index.html' in filesMap ? 'index.html' : null) ||
+    keys.find((k) => k.endsWith('.html'));
 
   if (!htmlKey) {
     if (fileCount === 0) {
@@ -50,7 +62,7 @@ export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
         .box{max-width:360px;display:flex;flex-direction:column;align-items:center;gap:10px;}
         h2{margin:0;font-size:15px;font-weight:600;color:#eceff4;}
         p{margin:0;font-size:12.5px;line-height:1.55;}
-      </style></head><body><div class="box"><h2>Empty Workspace</h2><p>Ask Flux to build a project in Python, React, Node.js, Go, Rust, Java, C++, or Web — or pick a folder on your PC.</p></div></body></html>`;
+      </style></head><body><div class="box"><h2>Empty Workspace</h2><p>Ask Flux to build a full website or project in Python, React, Node.js, Go, Rust, Java, C++, or Flutter — or pick a folder on your PC.</p></div></body></html>`;
     }
 
     const fileListHtml = keys
@@ -65,7 +77,7 @@ export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
       .chips{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:4px;}
     </style></head><body><div class="box">
       <h2>Multi-Language Project (${fileCount} ${fileCount === 1 ? 'file' : 'files'})</h2>
-      <p>Switch to the <strong>Code</strong> tab to inspect source files, or open the <strong>Terminal</strong> tab to compile &amp; run on your PC. When a dev server starts, Live Preview connects automatically!</p>
+      <p>Switch to the <strong>Code</strong> tab to inspect source files, or open the <strong>Terminal</strong> tab to compile &amp; run. When a dev server starts, Live Preview connects automatically!</p>
       <div class="chips">${fileListHtml}</div>
     </div></body></html>`;
   }
@@ -121,6 +133,22 @@ export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
       : `${extraCss}\n${html}`;
   }
 
+  // Inline local <img src="...svg"> assets from workspace as base64 data URIs
+  html = html.replace(
+    /(<img\b[^>]*\bsrc=)(["'])([^"']+\.svg(?:\?[^"']*)?)\2/gi,
+    (match, prefix, quote, src) => {
+      if (/^https?:|^data:/i.test(src)) return match;
+      const svgContent = lookupFile(src);
+      if (!svgContent) return match;
+      try {
+        const b64 = btoa(unescape(encodeURIComponent(svgContent)));
+        return `${prefix}${quote}data:image/svg+xml;base64,${b64}${quote}`;
+      } catch {
+        return match;
+      }
+    }
+  );
+
   // Inline local <script src="..."></script>
   html = html.replace(
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)><\/script>/gi,
@@ -163,6 +191,7 @@ export function initPreview({ onAskFixError }) {
 
   let refreshTimer = null;
   let activeLiveUrl = '';
+  let currentEntryPage = 'index.html';
 
   function renderConsole() {
     const logs = state.consoleLogs;
@@ -213,7 +242,7 @@ export function initPreview({ onAskFixError }) {
     refreshNow();
   }
 
-  function refreshNow() {
+  function refreshNow(entryOverride = '') {
     const proj = getActiveProject();
     clearConsole();
 
@@ -224,21 +253,36 @@ export function initPreview({ onAskFixError }) {
       return;
     }
 
+    const files = proj?.files || {};
+    if (entryOverride) {
+      currentEntryPage = entryOverride;
+    } else if (!(currentEntryPage in files)) {
+      currentEntryPage = 'index.html' in files ? 'index.html' : (Object.keys(files).find((k) => k.endsWith('.html')) || 'index.html');
+    }
+
     iframe.removeAttribute('src');
-    const html = bundleWorkspaceHtml(proj?.files || {}, { includeBridge: true });
+    const html = bundleWorkspaceHtml(files, { includeBridge: true, entryFile: currentEntryPage });
     iframe.srcdoc = html;
     const slug = (proj?.name || 'empty').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
     previewUrlText.textContent = proj?.localFolderName
-      ? `disk://${proj.localFolderName}/index.html`
-      : `flux://${slug}/index.html`;
+      ? `disk://${proj.localFolderName}/${currentEntryPage}`
+      : `flux://${slug}/${currentEntryPage}`;
   }
 
   function scheduleRefresh(delayMs = 280) {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(refreshNow, delayMs);
+    refreshTimer = setTimeout(() => refreshNow(), delayMs);
   }
 
   window.addEventListener('message', (event) => {
+    if (event.data?.type === 'flux-preview-nav' && event.data.href) {
+      const target = String(event.data.href).replace(/^(\.\.?\/)+/, '').replace(/^\/+/, '').split('?')[0].split('#')[0];
+      const proj = getActiveProject();
+      if (proj?.files && target in proj.files) {
+        refreshNow(target);
+      }
+      return;
+    }
     if (event.data?.type !== 'aether-console') return;
     state.consoleLogs.push({
       level: event.data.level || 'log',

@@ -214,8 +214,8 @@ export default async function handler(req, res) {
         }
       }
 
-      // Snappy 18s header timeout on primary, 14s on fallbacks
-      const attempt = await attemptModelCall(requestedVersion, apiKey, attemptPayload, i === 0 ? 18000 : 14000);
+      // Generous 30s header timeout on primary for rich multi-file website builds, 20s on fallbacks
+      const attempt = await attemptModelCall(requestedVersion, apiKey, attemptPayload, i === 0 ? 30000 : 20000);
       if (attempt.upstream && attempt.upstream.ok) {
         upstream = attempt.upstream;
         activeModel = candidate;

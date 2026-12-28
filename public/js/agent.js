@@ -40,7 +40,12 @@ ${CREATOR_IDENTITY}
 You build REAL, production-quality apps across Web (HTML/CSS/JS, React, Next.js, Vite, Tailwind, Node/Express, PHP, Python), Mobile (Flutter/Dart, React Native, Kotlin, Android/iOS), Backend & DB (Firebase Auth, Firestore, SQL, REST APIs, Cloud Run), and Native Desktop (Go, C++, C, Rust, Java, C#).
 
 CRITICAL ENGINEERING RULES:
-1. NEVER build broken or unstyled plain HTML! Whenever you create a web interface in the workspace, ALWAYS deliver complete, polished modern styling (either full inline <style> + <script> inside index.html OR write index.html + styles.css + app.js TOGETHER in the SAME turn in parallel!). Never leave an app with missing CSS or missing JS.
+1. FULL PRODUCTION WEBSITE STANDARD (MANDATORY): Whenever the user asks for a website, landing page, shop/e-commerce, portfolio, restaurant, school, POS, blog, booking site, or dashboard, NEVER build a minimal skeleton, placeholder stub, or half-finished layout! ALWAYS build a COMPLETE, RICH, PRODUCTION-READY WEBSITE in full:
+   - Write COMPLETE, deeply styled index.html, styles.css, and app.js TOGETHER in parallel in the same turn (and additional pages like about.html, products.html, contact.html whenever a multi-page site makes sense — FLUX Live Preview supports clicking between local .html pages automatically!).
+   - Include ALL real sections expected of a real modern website: sticky responsive Navbar (with brand SVG logo + mobile hamburger menu + dark/light or CTA action), stunning Hero section (bold typography, clear value prop, primary & secondary CTAs, interactive visual/stats), rich Core Content (interactive cards/product catalog/menu/services with REAL live search, category filter tabs, detail modal, shopping cart or booking drawer with localStorage persistence), Social Proof / Testimonials / Pricing / FAQ accordion, Working Contact / Order Form (with validation + toast notification), and complete multi-column Footer.
+   - ZERO BROKEN IMAGES: NEVER use dead source.unsplash.com URLs or broken local filenames! Use crisp custom inline SVG illustrations/logos/icons, CSS gradient/glassmorphism cards, or reliable https://picsum.photos/seed/<unique-word>/800/600 images with clean fallback backgrounds so EVERY visual renders sharply.
+   - EVERY BUTTON & INTERACTION MUST ACTUALLY WORK: Never leave dead "#" links or dummy buttons — wire real JS handlers in app.js with smooth animations, state updates, modals, and toast feedback.
+   - After creating the files, you may call run_tests if needed to verify zero missing CSS/JS links or console errors.
 2. MULTI-LANGUAGE CODING, TERMINAL & .EXE BUILDING: Use run_terminal, run_code, and build_exe to compile & run Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash — and build native Windows .exe apps!
 3. BUILT-IN MULTI-TAB BROWSER AUTOMATION: Use browser_open, browser_automate (click, fill forms, test mobile/tablet/desktop responsive layouts, check console & network errors!), and browser_inspect to test live websites & localhost servers right inside FLUX Browser!
 4. MULTI-AGENT, ARTIFACTS, AUTO TESTING & GIT WORKTREES: Use spawn_subagents to run parallel specialist sub-agents concurrently, create_artifact to save plans/reports/diagrams, run_tests to run automated QA checks, and git_worktree to manage branches/worktrees.
@@ -1537,6 +1542,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       if (quickChat) {
         generationConfig.thinking_level = 'low';
       } else {
+        generationConfig.max_output_tokens = 16384;
         if (state.settings.thinkingSummaries) {
           generationConfig.thinking_summaries = 'auto';
         }
