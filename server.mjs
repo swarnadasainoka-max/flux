@@ -21,7 +21,8 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2'
+  '.woff2': 'font/woff2',
+  '.exe': 'application/vnd.microsoft.portable-executable'
 };
 
 function enhanceResponse(res) {

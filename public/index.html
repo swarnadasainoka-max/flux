@@ -883,43 +883,59 @@
           <div class="pc-status-banner-left">
             <span id="pcModalDot" class="pc-status-dot" style="margin-left:0;"></span>
             <strong id="pcModalStatusTitle">Not Connected</strong>
-            <span id="pcModalStatusSub" class="field-help" style="margin:0;">Download &amp; run the 1-click launcher below once.</span>
+            <span id="pcModalStatusSub" class="field-help" style="margin:0;">Download &amp; double-click FluxPCBridge.exe once — no Node.js required.</span>
           </div>
           <button id="btnPcCheckNow" type="button" class="btn btn-secondary btn-xs">Check Connection</button>
         </div>
 
-        <div class="pc-cap-pills">
+        <div id="pcDetectedToolsRow" class="pc-cap-pills">
           <span class="pc-cap-pill">Python / Node / Go / Rust / Java / C++</span>
-          <span class="pc-cap-pill">npm / pip / cargo install</span>
+          <span class="pc-cap-pill">winget / npm / pip / cargo install</span>
           <span class="pc-cap-pill">Real Shell &amp; OS Files</span>
           <span class="pc-cap-pill">Vision Screen Capture</span>
           <span class="pc-cap-pill">Mouse &amp; Keyboard Game Play</span>
         </div>
 
         <div class="field-group">
-          <label class="field-label">Step 1 · Download 1-Click Launcher (Your Pairing Token is pre-included)</label>
-          <div class="pc-download-grid">
-            <button id="btnDownloadWinBridge" type="button" class="btn btn-primary btn-sm">Download Windows (.bat)</button>
-            <button id="btnDownloadUnixBridge" type="button" class="btn btn-secondary btn-sm">Download Mac / Linux (.sh)</button>
+          <label class="field-label">Step 1 · Download Native Windows App (Standalone .exe — No Prerequisites)</label>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <a id="btnDownloadWinExe" href="/downloads/FluxPCBridge.exe" download="FluxPCBridge.exe" class="btn btn-primary btn-sm" style="text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
+              <span>⬇ Download FluxPCBridge.exe (Windows 64-bit · 6 MB)</span>
+            </a>
+            <div class="pc-download-grid">
+              <button id="btnDownloadWinBridge" type="button" class="btn btn-secondary btn-sm">Windows Script (.bat)</button>
+              <button id="btnDownloadUnixBridge" type="button" class="btn btn-secondary btn-sm">Mac / Linux (.sh)</button>
+            </div>
           </div>
-          <p class="field-help">Requires Node.js installed on your PC. Double-click <code>start-flux-pc.bat</code> (Windows) or run <code>bash start-flux-pc.sh</code> (Mac/Linux). Once running, Flux reconnects automatically every time.</p>
+          <p class="field-help">Just double-click <code>FluxPCBridge.exe</code> once — it automatically opens FLUX AI &amp; pairs itself in 1 second! No Node.js or manual setup needed.</p>
+        </div>
+
+        <div id="pcStartupRow" class="feature-card hidden" style="padding:9px 12px;">
+          <div class="feature-card-info">
+            <span class="feature-card-title">Auto-Start with Windows</span>
+            <span class="feature-card-desc">Start FluxPCBridge silently whenever Windows boots so you never need to open it again.</span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="btnEnablePcStartup" type="button" class="btn btn-secondary btn-xs">Enable</button>
+            <button id="btnDisablePcStartup" type="button" class="btn btn-ghost btn-xs">Disable</button>
+          </div>
         </div>
 
         <div class="field-group">
           <label for="pcDefaultCwdInput" class="field-label">Default PC Working Directory (Optional)</label>
           <div class="input-with-action">
-            <input id="pcDefaultCwdInput" type="text" class="text-input" placeholder="e.g. C:\Users\JETHA\Projects or /home/user/projects" autocomplete="off" spellcheck="false" />
+            <input id="pcDefaultCwdInput" type="text" class="text-input" placeholder="e.g. C:\Users\JETHA\FluxProjects or /home/user/projects" autocomplete="off" spellcheck="false" />
             <button id="btnSavePcConfig" type="button" class="btn btn-secondary btn-sm">Save</button>
           </div>
         </div>
 
         <div class="field-group">
-          <label for="pcTokenInput" class="field-label">One-Time Pairing Token (Advanced / Manual CLI)</label>
+          <label for="pcTokenInput" class="field-label">One-Time Pairing Token (Auto-filled when FluxPCBridge.exe runs)</label>
           <div class="input-with-action">
             <input id="pcTokenInput" type="text" class="text-input" autocomplete="off" spellcheck="false" />
             <button id="btnCopyPcCmd" type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;flex-shrink:0;">Copy Command</button>
           </div>
-          <p class="field-help">Or download raw daemon directly: <a href="/downloads/flux-pc-bridge.mjs" download="flux-pc-bridge.mjs">flux-pc-bridge.mjs</a> (runs locally on <code>127.0.0.1:4789</code> only).</p>
+          <p class="field-help">Runs locally on <code>127.0.0.1:4789</code> only. Raw Node script also available: <a href="/downloads/flux-pc-bridge.mjs" download="flux-pc-bridge.mjs">flux-pc-bridge.mjs</a>.</p>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 /**
  * Frontend client for the Flux Local PC Bridge (http://127.0.0.1:4789).
- * Persists a one-time Pairing Token in localStorage so once started on the user's PC,
- * Flux reconnects automatically without asking again.
+ * Supports native Windows FluxPCBridge.exe (zero dependencies, 1-click auto-pair via ?pc_pair=...)
+ * as well as the Node.js cross-platform bridge script.
  */
 
 import { emit } from './state.js';
@@ -50,9 +50,47 @@ export function savePcConfig(patch = {}) {
   try {
     localStorage.setItem(STORAGE_PC_KEY, JSON.stringify(pcBridgeState.config));
   } catch {
-    // Ignore
+    // Ignore storage quota issues
   }
   emit('pc:change', pcBridgeState);
+}
+
+/**
+ * When FluxPCBridge.exe launches on Windows, it opens
+ * https://flux-ai-ide.vercel.app/?pc_pair=<TOKEN> automatically.
+ * Capture & persist that token once and clean the URL bar immediately!
+ */
+export function captureAutoPairFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const pairToken = (url.searchParams.get('pc_pair') || '').trim();
+    if (pairToken && pairToken.startsWith('fluxpc_')) {
+      savePcConfig({ token: pairToken });
+      url.searchParams.delete('pc_pair');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      return true;
+    }
+  } catch {
+    // Ignore URL parse error
+  }
+  return false;
+}
+
+// Keep already-open tabs synced automatically when FluxPCBridge.exe pairs in another tab
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_PC_KEY && e.newValue) {
+      try {
+        const next = JSON.parse(e.newValue);
+        if (next?.token && next.token !== pcBridgeState.config.token) {
+          pcBridgeState.config = { ...pcBridgeState.config, ...next };
+          pingPcBridge();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  });
 }
 
 async function pcFetch(endpoint, method = 'GET', body = null) {
@@ -89,10 +127,12 @@ export async function pingPcBridge() {
   }
 }
 
-export async function pcExec(command, cwd = '') {
+export async function pcExec(command, cwd = '', opts = {}) {
   const res = await pcFetch('/exec', 'POST', {
     command,
-    cwd: cwd || pcBridgeState.config.defaultCwd || ''
+    cwd: cwd || pcBridgeState.config.defaultCwd || '',
+    shell: opts.shell || '',
+    timeoutMs: opts.timeoutMs || 120000
   });
   pcBridgeState.terminalHistory.push({
     time: Date.now(),
@@ -100,6 +140,28 @@ export async function pcExec(command, cwd = '') {
     cwd: res.cwd || cwd,
     stdout: res.stdout || '',
     stderr: res.stderr || '',
+    exitCode: res.exitCode ?? (res.ok ? 0 : 1)
+  });
+  if (pcBridgeState.terminalHistory.length > 60) {
+    pcBridgeState.terminalHistory.shift();
+  }
+  emit('pc:terminal', pcBridgeState.terminalHistory);
+  return res;
+}
+
+export async function pcInstall({ manager, pkg, cwd = '', global = false }) {
+  const res = await pcFetch('/install', 'POST', {
+    manager,
+    package: pkg,
+    cwd: cwd || pcBridgeState.config.defaultCwd || '',
+    global: Boolean(global)
+  });
+  pcBridgeState.terminalHistory.push({
+    time: Date.now(),
+    command: res.command || `${manager} install ${pkg}`,
+    cwd: res.cwd || cwd,
+    stdout: res.stdout || '',
+    stderr: res.stderr || res.error || '',
     exitCode: res.exitCode ?? (res.ok ? 0 : 1)
   });
   if (pcBridgeState.terminalHistory.length > 60) {
@@ -129,17 +191,33 @@ export function pcScreenshot() {
   return pcFetch('/screen/capture', 'POST', {});
 }
 
-export function pcMouse({ action, x, y, button = 'left' }) {
-  return pcFetch('/input/mouse', 'POST', { action, x, y, button });
+export function pcMouse({ action, x, y, button = 'left', delta = 0 }) {
+  return pcFetch('/input/mouse', 'POST', { action, x, y, button, delta });
 }
 
-export function pcKeyboard({ action, keys, text }) {
-  return pcFetch('/input/keyboard', 'POST', { action, keys, text });
+export function pcKeyboard({ action, keys, text, holdMs = 0 }) {
+  return pcFetch('/input/keyboard', 'POST', { action, keys, text, holdMs });
+}
+
+export function pcToggleStartup(enable = true) {
+  return pcFetch('/startup', 'POST', { enable: Boolean(enable) });
 }
 
 /**
- * Download pre-configured 1-click Windows launcher (.bat) that downloads/runs
- * flux-pc-bridge.mjs with the user's persistent pairing token baked in!
+ * Trigger direct download of the standalone native Windows x64 executable (FluxPCBridge.exe).
+ * Zero dependencies required — no Node.js or Python needed on the user's PC!
+ */
+export function downloadWindowsExe() {
+  const a = document.createElement('a');
+  a.href = '/downloads/FluxPCBridge.exe';
+  a.download = 'FluxPCBridge.exe';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 250);
+}
+
+/**
+ * Fallback 1-click Windows .bat launcher (for users who prefer the Node.js script).
  */
 export function downloadWindowsLauncher() {
   const origin = window.location.origin;
@@ -152,16 +230,14 @@ echo ======================================================
 echo.
 where node >nul 2>nul
 if %errorlevel% neq 0 (
-  echo [ERROR] Node.js is required. Install from https://nodejs.org
+  echo [ERROR] Node.js is required for the .bat script. Download FluxPCBridge.exe instead!
   pause
   exit /b 1
 )
 set FLUX_DIR=%USERPROFILE%\\.flux-ai
 if not exist "%FLUX_DIR%" mkdir "%FLUX_DIR%"
-echo Downloading latest Flux PC Bridge...
 curl -fsSL "${origin}/downloads/flux-pc-bridge.mjs" -o "%FLUX_DIR%\\flux-pc-bridge.mjs"
 set FLUX_PC_TOKEN=${token}
-echo Starting Flux PC Bridge...
 node "%FLUX_DIR%\\flux-pc-bridge.mjs"
 pause
 `;
@@ -169,7 +245,7 @@ pause
 }
 
 /**
- * Download pre-configured 1-click macOS / Linux launcher (.sh).
+ * 1-click macOS / Linux launcher (.sh).
  */
 export function downloadUnixLauncher() {
   const origin = window.location.origin;

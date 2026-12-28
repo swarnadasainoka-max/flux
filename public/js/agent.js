@@ -1,6 +1,7 @@
 import {
   pcBridgeState,
   pcExec,
+  pcInstall,
   pcKeyboard,
   pcListDir,
   pcMouse,
@@ -27,17 +28,18 @@ import {
 const MAX_AGENT_STEPS = 14;
 
 const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding & desktop agent inside FLUX AI (an Antigravity-class engineering studio).
-You support ANY programming language (Python, Node.js, TypeScript, React, Next.js, Go, Rust, Java, C/C++, C#, PHP, SQL, HTML/CSS/JS, Bash, etc.).
+You support ANY programming language (Python, Node.js, TypeScript, React, Next.js, Go, Rust, Java, C/C++, C#, PHP, Ruby, SQL, HTML/CSS/JS, PowerShell, Bash, etc.).
 
 Capabilities:
 - Workspace tools: update_plan (live task checklist shown to the user), list_files, read_file, write_file, patch_file, delete_file, search_files.
-- When the user's Local PC Bridge is connected, you ALSO have full real OS tools: pc_run_command (install packages like npm/pip/cargo, compile/run any language), pc_list_dir, pc_read_file, pc_write_file, pc_open_app, pc_screenshot (see the real screen via vision), pc_mouse (click/move), and pc_keyboard (press arrow keys/WASD/Space/type to operate apps or play games autonomously!).
+- When the user's Local PC Bridge (FluxPCBridge.exe) is connected, you ALSO have full real OS tools: pc_install_package (install ANY language runtime/software via winget/choco OR packages via pip/npm/cargo/go/dotnet/composer/gem), pc_run_command (run/compile/test any language via cmd or PowerShell), pc_list_dir, pc_read_file, pc_write_file, pc_open_app, pc_screenshot (see the real screen via vision), pc_mouse (click/move/scroll), and pc_keyboard (press/type/hold keys like WASD/Arrows/Space to operate apps or play games autonomously!).
 - When Vercel, GitHub, or Custom App connectors are connected in Plugins, you can deploy live to Vercel, push to GitHub, or call connected REST APIs.
 
 Guidelines:
-- For multi-step builds, package installs, PC automation, or playing a game, ALWAYS call update_plan first with 3-6 concise steps (marking the active step "in_progress" and updating completed steps to "done").
+- For multi-step builds, runtime/package installs, PC automation, or playing a game, ALWAYS call update_plan first with 3-6 concise steps (marking the active step "in_progress" and updating completed steps to "done").
+- If a requested language runtime (e.g. Python, Node.js, Go, Rust, JDK, Git) is missing from the PC's detected tools list, you can install it directly using pc_install_package with manager="winget" (e.g. Python.Python.3.12, OpenJS.NodeJS.LTS, GoLang.Go, Rustlang.Rustup, Git.Git)!
 - For casual greetings or simple questions, answer directly without unnecessary tool calls.
-- When asked to play a game or control the PC: if Local PC Bridge is connected, use pc_screenshot -> analyze screen -> pc_mouse / pc_keyboard in a loop; if Local PC Bridge is not connected yet, tell the user to click "Connect PC" in the bottom-left sidebar once to enable full PC & game control (and if they want a playable browser game right now, you can also build one in the workspace!).
+- When asked to play a game or control the PC: if Local PC Bridge is connected, use pc_screenshot -> analyze screen -> pc_mouse / pc_keyboard (including holdMs for smooth game movement) in a loop; if not connected yet, tell the user to click "Connect PC" in the bottom-left sidebar and run FluxPCBridge.exe once.
 - If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic code.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
@@ -52,6 +54,7 @@ const TOOL_NAMESPACES = {
   patch_file: 'workspace/patch_file',
   delete_file: 'workspace/delete_file',
   search_files: 'workspace/search_files',
+  pc_install_package: 'pc/install_package',
   pc_run_command: 'pc/run_command',
   pc_list_dir: 'pc/list_dir',
   pc_read_file: 'pc/read_file',
@@ -72,6 +75,7 @@ const APPROVAL_REQUIRED_TOOLS = new Set([
   'write_file',
   'patch_file',
   'delete_file',
+  'pc_install_package',
   'pc_run_command',
   'pc_write_file',
   'pc_open_app',
@@ -190,13 +194,34 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     pcTools.push(
       {
         type: 'function',
+        name: 'pc_install_package',
+        description: 'Install ANY programming language runtime, CLI tool, desktop software, or library on the user\'s PC using winget (e.g. Python.Python.3.12, OpenJS.NodeJS.LTS, GoLang.Go, Rustlang.Rustup, Git.Git, Microsoft.VisualStudioCode), choco, npm, pip, cargo, go, dotnet, composer, gem, or apt.',
+        parameters: {
+          type: 'object',
+          properties: {
+            manager: {
+              type: 'string',
+              enum: ['winget', 'choco', 'npm', 'pip', 'cargo', 'go', 'dotnet', 'composer', 'gem', 'apt'],
+              description: 'Package manager to use'
+            },
+            package: { type: 'string', description: 'Package name or winget ID to install' },
+            cwd: { type: 'string', description: 'Optional project directory for local installs (npm/pip/dotnet/composer)' },
+            global: { type: 'boolean', description: 'For npm: install globally (-g)' }
+          },
+          required: ['manager', 'package']
+        }
+      },
+      {
+        type: 'function',
         name: 'pc_run_command',
-        description: 'Execute a real shell/PowerShell/bash command on the user\'s PC (install packages via npm/pip/cargo, compile or run Python/Node/Go/Rust/Java/C++, start servers, inspect system).',
+        description: 'Execute a real shell/cmd/PowerShell/bash command on the user\'s PC (install packages, compile or run Python/Node/TypeScript/Go/Rust/Java/C++/C#/PHP/Ruby, start servers, inspect system).',
         parameters: {
           type: 'object',
           properties: {
             command: { type: 'string', description: 'Shell command to execute on the user\'s PC' },
-            cwd: { type: 'string', description: 'Optional working directory path on the PC' }
+            cwd: { type: 'string', description: 'Optional working directory path on the PC' },
+            shell: { type: 'string', enum: ['cmd', 'powershell', 'bash'], description: 'Optional shell override' },
+            timeoutMs: { type: 'number', description: 'Optional timeout in milliseconds (up to 600000)' }
           },
           required: ['command']
         }
@@ -240,7 +265,7 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
       {
         type: 'function',
         name: 'pc_open_app',
-        description: 'Launch an application, game, or URL on the user\'s PC (e.g. notepad, calc, https://..., or executable path).',
+        description: 'Launch an application, game, or URL on the user\'s PC (e.g. notepad, calc, https://..., steam://..., or executable path).',
         parameters: {
           type: 'object',
           properties: {
@@ -258,14 +283,15 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
       {
         type: 'function',
         name: 'pc_mouse',
-        description: 'Move or click the mouse cursor at screen pixel coordinates (x, y) on the user\'s PC.',
+        description: 'Move, click, or scroll the mouse cursor at screen pixel coordinates (x, y) on the user\'s PC.',
         parameters: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['move', 'click', 'double_click', 'right_click'] },
+            action: { type: 'string', enum: ['move', 'click', 'double_click', 'down', 'up', 'scroll'] },
             x: { type: 'number', description: 'X pixel coordinate on screen' },
             y: { type: 'number', description: 'Y pixel coordinate on screen' },
-            button: { type: 'string', enum: ['left', 'right'] }
+            button: { type: 'string', enum: ['left', 'right'] },
+            delta: { type: 'number', description: 'Scroll delta for action="scroll" (positive up, negative down)' }
           },
           required: ['action', 'x', 'y']
         }
@@ -273,13 +299,14 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
       {
         type: 'function',
         name: 'pc_keyboard',
-        description: 'Send keyboard input (type text or press keys like Space, Enter, Up, Down, Left, Right, W, A, S, D, Escape) to control apps or play games on the user\'s PC.',
+        description: 'Send keyboard input (press, type, or hold keys like Space, Enter, Up, Down, Left, Right, W, A, S, D, Escape) to control apps or play games smoothly on the user\'s PC.',
         parameters: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['press', 'type'] },
-            keys: { type: 'string', description: 'Key name for press (e.g. Space, Up, Left, Right, Enter, w)' },
-            text: { type: 'string', description: 'Text string to type when action is type' }
+            action: { type: 'string', enum: ['press', 'type', 'hold'] },
+            keys: { type: 'string', description: 'Key name for press or hold (e.g. Space, Up, Left, Right, Enter, W, A, S, D)' },
+            text: { type: 'string', description: 'Text string to type when action is type' },
+            holdMs: { type: 'number', description: 'Milliseconds to hold the key down when action is hold (e.g. 250-1000 for game movement)' }
           },
           required: ['action']
         }
@@ -467,8 +494,19 @@ async function executeTool(name, args = {}, assistantMsg = null) {
   }
 
   // Real Local PC Bridge Tools
+  if (name === 'pc_install_package') {
+    return pcInstall({
+      manager: String(args.manager || ''),
+      pkg: String(args.package || ''),
+      cwd: String(args.cwd || ''),
+      global: Boolean(args.global)
+    });
+  }
   if (name === 'pc_run_command') {
-    return pcExec(String(args.command || ''), String(args.cwd || ''));
+    return pcExec(String(args.command || ''), String(args.cwd || ''), {
+      shell: args.shell ? String(args.shell) : '',
+      timeoutMs: args.timeoutMs ? Number(args.timeoutMs) : 120000
+    });
   }
   if (name === 'pc_list_dir') {
     return pcListDir(String(args.dir || ''));
@@ -756,7 +794,11 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   const connectedList = [];
   if (pcBridgeState.connected) {
-    connectedList.push(`Local PC Bridge (${pcBridgeState.info?.platform || 'OS'} · ${pcBridgeState.info?.hostname || 'PC'} · cwd: ${pcBridgeState.info?.cwd || ''})`);
+    const toolsStr =
+      Array.isArray(pcBridgeState.info?.tools) && pcBridgeState.info.tools.length > 0
+        ? ` · installed tools: ${pcBridgeState.info.tools.join(', ')}`
+        : '';
+    connectedList.push(`Local PC Bridge (${pcBridgeState.info?.platform || 'OS'} · ${pcBridgeState.info?.hostname || 'PC'} · cwd: ${pcBridgeState.info?.cwd || ''}${toolsStr})`);
   }
   if (state.integrations.vercel?.connected) connectedList.push(`Vercel (${state.integrations.vercel.username})`);
   if (state.integrations.github?.connected) connectedList.push(`GitHub (@${state.integrations.github.username})`);

@@ -4,10 +4,12 @@ import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
 import {
+  captureAutoPairFromUrl,
   downloadUnixLauncher,
   downloadWindowsLauncher,
   pcBridgeState,
   pcExec,
+  pcToggleStartup,
   pingPcBridge,
   savePcConfig
 } from './pc-bridge.js';
@@ -798,6 +800,9 @@ function bootstrap() {
   const pcTerminalInput = document.getElementById('pcTerminalInput');
   const pcTerminalForm = document.getElementById('pcTerminalForm');
 
+  const pcDetectedToolsRow = document.getElementById('pcDetectedToolsRow');
+  const pcStartupRow = document.getElementById('pcStartupRow');
+
   function renderPcBridgeUi() {
     const online = pcBridgeState.connected;
     const info = pcBridgeState.info;
@@ -809,14 +814,29 @@ function bootstrap() {
 
     if (online && info) {
       pcModalStatusTitle.textContent = `Connected · ${info.hostname || 'Local PC'}`;
-      pcModalStatusSub.textContent = `${info.platform || ''} (${info.arch || ''}) · Node ${info.nodeVersion || info.node || ''}`;
+      pcModalStatusSub.textContent = `${info.platform || ''} (${info.arch || ''}) · ${info.runtime || info.nodeVersion || info.node || 'Ready'}`;
       pcTermStatusText.textContent = `Connected: ${info.hostname || 'Local PC'}`;
       pcTermCwd.textContent = pcBridgeState.config.defaultCwd || info.cwd || info.defaultCwd || '';
+      if (pcStartupRow) {
+        pcStartupRow.classList.toggle('hidden', info.platform !== 'windows');
+      }
+      if (pcDetectedToolsRow && Array.isArray(info.tools) && info.tools.length > 0) {
+        pcDetectedToolsRow.innerHTML = '';
+        for (const t of info.tools.slice(0, 14)) {
+          const pill = document.createElement('span');
+          pill.className = 'pc-cap-pill';
+          pill.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+          pill.style.color = 'var(--accent)';
+          pill.textContent = `✓ ${t}`;
+          pcDetectedToolsRow.appendChild(pill);
+        }
+      }
     } else {
       pcModalStatusTitle.textContent = 'Not Connected';
-      pcModalStatusSub.textContent = 'Download & run the 1-click launcher below once.';
+      pcModalStatusSub.textContent = 'Download & double-click FluxPCBridge.exe once — no Node.js required.';
       pcTermStatusText.textContent = 'Local PC Offline';
       pcTermCwd.textContent = '';
+      if (pcStartupRow) pcStartupRow.classList.add('hidden');
     }
     renderPcTerminal();
   }
@@ -1185,8 +1205,28 @@ function bootstrap() {
     }
   });
 
-  // Silently auto-reconnect to Local PC Bridge if already running on user's PC
-  pingPcBridge();
+  const btnEnablePcStartup = document.getElementById('btnEnablePcStartup');
+  const btnDisablePcStartup = document.getElementById('btnDisablePcStartup');
+  if (btnEnablePcStartup) {
+    btnEnablePcStartup.addEventListener('click', async () => {
+      const res = await pcToggleStartup(true);
+      showToast(res?.ok ? 'Enabled Auto-Start with Windows!' : (res?.error || 'Could not enable startup'), res?.ok ? 'success' : 'error');
+    });
+  }
+  if (btnDisablePcStartup) {
+    btnDisablePcStartup.addEventListener('click', async () => {
+      const res = await pcToggleStartup(false);
+      showToast(res?.ok ? 'Disabled Auto-Start with Windows.' : (res?.error || 'Could not disable startup'), res?.ok ? 'success' : 'error');
+    });
+  }
+
+  // Auto-pair if launched from FluxPCBridge.exe (?pc_pair=<TOKEN>), then silently ping
+  const autoPaired = captureAutoPairFromUrl();
+  pingPcBridge().then((res) => {
+    if (autoPaired && res?.ok) {
+      showToast(`Auto-connected to ${res.info?.hostname || 'your PC'} via FluxPCBridge.exe!`, 'success');
+    }
+  });
 
   fetchServerStatus().then(() => {
     const isAdminRoute =
