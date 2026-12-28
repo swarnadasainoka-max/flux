@@ -39,7 +39,7 @@ export function createConversationObject(title = 'New Conversation') {
   };
 }
 
-function createProjectFromTemplate(templateId = 'empty', customName = 'Flux', icon = 'cloud', initialFiles = null) {
+function createProjectFromTemplate(templateId = 'empty', customName = 'FLUX AI', icon = 'cloud', initialFiles = null) {
   const tpl = WORKSPACE_TEMPLATES.find((t) => t.id === templateId) || WORKSPACE_TEMPLATES[0];
   const files = initialFiles ? { ...initialFiles } : { ...tpl.files };
   const fileNames = Object.keys(files);
@@ -146,6 +146,9 @@ function loadProjects() {
             p.conversations = [c];
             p.activeConversationId = c.id;
           }
+          if (p.name === 'Flux') {
+            p.name = 'FLUX AI';
+          }
           // Auto-clean untouched legacy Aether starter files so workspace starts empty
           if (isUntouchedLegacyStarter(p.files)) {
             p.files = {};
@@ -159,7 +162,7 @@ function loadProjects() {
   } catch {
     // Fallback
   }
-  return [createProjectFromTemplate('empty', 'Flux', 'cloud')];
+  return [createProjectFromTemplate('empty', 'FLUX AI', 'cloud')];
 }
 
 function loadAutomations() {
