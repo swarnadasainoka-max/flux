@@ -828,7 +828,10 @@ function bootstrap() {
   });
 
   fetchServerStatus().then(() => {
-    if (new URLSearchParams(window.location.search).get('admin') === '1') {
+    const isAdminRoute =
+      window.location.pathname.replace(/\/+$/, '') === '/admin' ||
+      new URLSearchParams(window.location.search).get('admin') === '1';
+    if (isAdminRoute) {
       adminCtrl.openAdminModal();
     }
   });
