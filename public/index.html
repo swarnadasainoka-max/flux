@@ -725,6 +725,20 @@
           </div>
         </label>
 
+        <details id="authOAuthConfigDetails" class="feature-card" style="flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px;">
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--text-primary);user-select:none;">
+            Google OAuth 2.0 Client ID (Optional · Google Cloud Console)
+          </summary>
+          <div style="font-size:11px;display:flex;flex-direction:column;gap:4px;background:var(--bg-stage);padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle);color:var(--text-secondary);">
+            <div><strong>Authorized JS Origin:</strong> <code id="authOriginDisplay">https://flux-ai-ide.vercel.app</code></div>
+            <div><strong>Redirect URI:</strong> <code id="authRedirectDisplay">https://flux-ai-ide.vercel.app/api/auth/callback</code></div>
+          </div>
+          <div class="input-with-action" style="margin-top:2px;">
+            <input id="authGoogleClientIdInput" type="text" class="text-input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
+            <button id="btnSaveGoogleClientId" type="button" class="btn btn-secondary btn-sm">Save ID</button>
+          </div>
+        </details>
+
         <div id="testConnectionResult" class="connection-result hidden"></div>
       </div>
 
@@ -1099,7 +1113,7 @@
           <form id="gmailQuickForm" style="display:flex;flex-direction:column;gap:10px;">
             <div class="field-group" style="margin:0;">
               <label for="gmailNameInput" class="field-label">Your Name</label>
-              <input id="gmailNameInput" type="text" class="text-input" placeholder="e.g. Jetha Hansika" autocomplete="name" />
+              <input id="gmailNameInput" type="text" class="text-input" placeholder="Enter your name" autocomplete="name" />
             </div>
             <div class="field-group" style="margin:0;">
               <label for="gmailEmailInput" class="field-label">Gmail Address</label>
@@ -1107,26 +1121,6 @@
             </div>
             <button type="submit" class="btn btn-primary btn-sm" style="width:100%;">Sign in with Gmail</button>
           </form>
-
-          <details id="authOAuthConfigDetails" class="feature-card" style="flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px;">
-            <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--text-primary);user-select:none;">
-              Configure Live Google OAuth 2.0 Client ID (Google Cloud Console)
-            </summary>
-            <p class="field-help" style="margin:4px 0 0;">
-              Create an OAuth 2.0 Web Client ID in Google Cloud Console and add these exact URLs:
-            </p>
-            <div style="font-size:11px;display:flex;flex-direction:column;gap:4px;background:rgba(0,0,0,0.28);padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle);">
-              <div><strong>Authorized JS Origin:</strong> <code id="authOriginDisplay">https://flux-ai-ide.vercel.app</code></div>
-              <div><strong>Redirect URI:</strong> <code id="authRedirectDisplay">https://flux-ai-ide.vercel.app/api/auth/callback</code></div>
-            </div>
-            <div class="input-with-action" style="margin-top:4px;">
-              <input id="authGoogleClientIdInput" type="text" class="text-input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false" />
-              <button id="btnSaveGoogleClientId" type="button" class="btn btn-secondary btn-sm">Save ID</button>
-            </div>
-            <p class="field-help" style="margin:0;">
-              Or add <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in Vercel Environment Variables for full server-side OAuth 2.0 redirect flow.
-            </p>
-          </details>
         </div>
 
         <!-- Signed-In View -->

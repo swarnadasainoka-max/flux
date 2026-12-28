@@ -132,7 +132,7 @@ function buildHomeHtml() {
       <button class="q-card" data-go="http://127.0.0.1:8000"><span class="q-ico">🐍</span><span>Python :8000</span><span class="q-url">127.0.0.1:8000</span></button>
       <button class="q-card" data-go="https://en.wikipedia.org"><span class="q-ico">🌐</span><span>Wikipedia</span><span class="q-url">wikipedia.org</span></button>
       <button class="q-card" data-go="https://github.com"><span class="q-ico">🐙</span><span>GitHub</span><span class="q-url">github.com</span></button>
-      <button class="q-card" data-go="https://www.crazygames.com/t/car"><span class="q-ico">🏎️</span><span>CrazyGames</span><span class="q-url">crazygames.com</span></button>
+      <button class="q-card" data-go="https://developer.mozilla.org"><span class="q-ico">📚</span><span>MDN Docs</span><span class="q-url">developer.mozilla.org</span></button>
     </div>
   </div>
   <script>

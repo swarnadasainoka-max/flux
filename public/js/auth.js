@@ -200,11 +200,8 @@ export function initGoogleAuth({ showToast, openModal, closeModal }) {
       }
       return;
     }
-    if (authOAuthConfigDetails) {
-      authOAuthConfigDetails.open = true;
-    }
-    showToast('Paste your Google OAuth 2.0 Client ID below (or sign in with Gmail right now).', 'info');
-    authClientIdInput?.focus();
+    showToast('Enter your Gmail below to sign in (or add your Google OAuth Client ID in Settings).', 'info');
+    gmailEmailInput?.focus();
   });
 
   btnSaveGoogleClientId?.addEventListener('click', async () => {

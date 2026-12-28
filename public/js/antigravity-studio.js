@@ -91,7 +91,7 @@ export async function spawnParallelAgents(tasks = []) {
 
     try {
       const sys = [
-        `You are a specialized parallel Sub-Agent (${record.role}) inside FLUX AI (created by JETHA HANSIKA, Grade 8).`,
+        `You are a specialized parallel Sub-Agent (${record.role}) inside FLUX AI.`,
         'Return a concise, actionable, high-precision engineering report or code solution for your assigned task.',
         activeSkills ? `Active Skills:\n${activeSkills}` : '',
         state.customRules ? `Custom Rules:\n${state.customRules}` : ''
