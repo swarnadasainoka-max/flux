@@ -7,6 +7,8 @@ import {
 } from './state.js';
 
 const SLASH_COMMANDS = [
+  { cmd: '/pc', desc: 'Connect Local PC Bridge (shell, packages & games)' },
+  { cmd: '/terminal', desc: 'Open Local PC Terminal tab' },
   { cmd: '/folder', desc: 'Select a real folder on your PC to build inside' },
   { cmd: '/preview', desc: 'Open Live Preview panel' },
   { cmd: '/code', desc: 'Open Code Editor panel' },
@@ -250,12 +252,36 @@ export function initChatUI({
         head.innerHTML = `<span class="msg-flux-dot${msg.streaming ? ' streaming' : ''}"></span><span>Flux · ${escapeHtml(msg.model || 'Gemini')}</span>`;
         box.appendChild(head);
 
-        if (msg.thought) {
+        if (Array.isArray(msg.planSteps) && msg.planSteps.length > 0) {
+          const checklist = document.createElement('div');
+          checklist.className = 'plan-checklist-card';
+          for (const st of msg.planSteps) {
+            const row = document.createElement('div');
+            row.className = `plan-step-row status-${st.status || 'pending'}`;
+            const iconHtml =
+              st.status === 'done'
+                ? '<span class="plan-icon done">✓</span>'
+                : st.status === 'in_progress'
+                  ? '<span class="plan-icon progress"><span></span><span></span><span></span><span></span></span>'
+                  : st.status === 'failed'
+                    ? '<span class="plan-icon failed">!</span>'
+                    : '<span class="plan-icon pending"></span>';
+            row.innerHTML = `${iconHtml}<span class="plan-step-title"></span>`;
+            row.querySelector('.plan-step-title').textContent = st.title;
+            checklist.appendChild(row);
+          }
+          box.appendChild(checklist);
+        }
+
+        if (msg.thought || msg.streaming) {
           const details = document.createElement('details');
           details.className = 'thought-block';
-          if (msg.streaming && !msg.text) details.open = true;
-          details.innerHTML = `<summary>Reasoning summary</summary><div class="thought-content"></div>`;
-          details.querySelector('.thought-content').textContent = msg.thought;
+          const sec = msg.elapsedSec || 0;
+          const label = msg.streaming
+            ? `Thinking ${sec > 0 ? `${sec}s` : ''}`
+            : `Thought for ${Math.max(1, sec)}s`;
+          details.innerHTML = `<summary class="thinking-summary" data-timer-msg="${msg.id}"><span>${label}</span><span class="thinking-chev">›</span></summary><div class="thought-content"></div>`;
+          details.querySelector('.thought-content').textContent = msg.thought || 'Reasoning...';
           box.appendChild(details);
         }
 

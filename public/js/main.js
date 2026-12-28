@@ -3,6 +3,14 @@ import { resolveToolApproval, runAgentPrompt, runInteractiveDemo, stopAgentRun }
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
 import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
+import {
+  downloadUnixLauncher,
+  downloadWindowsLauncher,
+  pcBridgeState,
+  pcExec,
+  pingPcBridge,
+  savePcConfig
+} from './pc-bridge.js';
 import { initPluginsHub } from './plugins-ui.js';
 import { bundleWorkspaceHtml, initPreview } from './preview.js';
 import {
@@ -240,7 +248,7 @@ function initDrawerControls() {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
     });
-    const showPreviewTools = tab !== 'code';
+    const showPreviewTools = tab === 'preview' || tab === 'split';
     document.getElementById('viewportControls').classList.toggle('hidden', !showPreviewTools);
   }
 
@@ -381,6 +389,8 @@ function bootstrap() {
     onSubmitPrompt: runPromptFlow,
     onOpenWorkspaceTab: (tab) => drawerCtrl.openWorkspaceTab(tab),
     onSlashCommand: (cmd) => {
+      if (cmd === '/pc') { openPcBridgeModal(); return true; }
+      if (cmd === '/terminal') { drawerCtrl.openWorkspaceTab('terminal'); return true; }
       if (cmd === '/folder') { handlePickLocalFolder(); return true; }
       if (cmd === '/preview') { drawerCtrl.openWorkspaceTab('preview'); return true; }
       if (cmd === '/code') { drawerCtrl.openWorkspaceTab('code'); return true; }
@@ -410,6 +420,10 @@ function bootstrap() {
   });
   on('file:select', () => editorCtrl.renderAll());
   on('chat:change', () => chatCtrl.renderMessages());
+  on('chat:timer', ({ id, elapsedSec }) => {
+    const el = document.querySelector(`[data-timer-msg="${id}"] span:first-child`);
+    if (el) el.textContent = `Thinking ${elapsedSec}s`;
+  });
   on('attachments:change', () => chatCtrl.renderAttachedChips());
   on('agent:status', () => {
     chatCtrl.updateComposerState();
@@ -768,6 +782,181 @@ function bootstrap() {
     openModal('pluginsModal');
   });
 
+  // Local PC Bridge Modal & Live PC Terminal Tab
+  const pcStatusDot = document.getElementById('pcStatusDot');
+  const pcStatusLabel = document.getElementById('pcStatusLabel');
+  const pcModalStatusBanner = document.getElementById('pcModalStatusBanner');
+  const pcModalDot = document.getElementById('pcModalDot');
+  const pcModalStatusTitle = document.getElementById('pcModalStatusTitle');
+  const pcModalStatusSub = document.getElementById('pcModalStatusSub');
+  const pcDefaultCwdInput = document.getElementById('pcDefaultCwdInput');
+  const pcTokenInput = document.getElementById('pcTokenInput');
+  const pcTermStatusDot = document.getElementById('pcTermStatusDot');
+  const pcTermStatusText = document.getElementById('pcTermStatusText');
+  const pcTermCwd = document.getElementById('pcTermCwd');
+  const pcTerminalOutput = document.getElementById('pcTerminalOutput');
+  const pcTerminalInput = document.getElementById('pcTerminalInput');
+  const pcTerminalForm = document.getElementById('pcTerminalForm');
+
+  function renderPcBridgeUi() {
+    const online = pcBridgeState.connected;
+    const info = pcBridgeState.info;
+    pcStatusDot.classList.toggle('online', online);
+    pcStatusLabel.textContent = online ? 'PC Connected' : 'Connect PC';
+    pcModalStatusBanner.classList.toggle('online', online);
+    pcModalDot.classList.toggle('online', online);
+    pcTermStatusDot.classList.toggle('online', online);
+
+    if (online && info) {
+      pcModalStatusTitle.textContent = `Connected · ${info.hostname || 'Local PC'}`;
+      pcModalStatusSub.textContent = `${info.platform || ''} (${info.arch || ''}) · Node ${info.nodeVersion || info.node || ''}`;
+      pcTermStatusText.textContent = `Connected: ${info.hostname || 'Local PC'}`;
+      pcTermCwd.textContent = pcBridgeState.config.defaultCwd || info.cwd || info.defaultCwd || '';
+    } else {
+      pcModalStatusTitle.textContent = 'Not Connected';
+      pcModalStatusSub.textContent = 'Download & run the 1-click launcher below once.';
+      pcTermStatusText.textContent = 'Local PC Offline';
+      pcTermCwd.textContent = '';
+    }
+    renderPcTerminal();
+  }
+
+  function renderPcTerminal() {
+    pcTerminalOutput.innerHTML = '';
+    if (pcBridgeState.terminalHistory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pc-term-empty';
+      if (pcBridgeState.connected) {
+        empty.innerHTML = '<span>Local PC Bridge is connected! Run any shell command below (e.g. <code>node -v</code>, <code>python3 --version</code>, <code>npm install</code>) or ask Flux in chat.</span>';
+      } else {
+        empty.innerHTML = '<span>Connect your PC once to run Python, Node, Go, Rust, install packages, and let Flux control your PC or play games.</span>';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-primary btn-xs';
+        btn.textContent = 'Connect Local PC';
+        btn.addEventListener('click', openPcBridgeModal);
+        empty.appendChild(btn);
+      }
+      pcTerminalOutput.appendChild(empty);
+      return;
+    }
+
+    for (const entry of pcBridgeState.terminalHistory) {
+      const row = document.createElement('div');
+      row.className = 'pc-term-entry';
+      const cmdLine = document.createElement('div');
+      cmdLine.className = 'pc-term-cmd';
+      cmdLine.textContent = `$ ${entry.command}`;
+      row.appendChild(cmdLine);
+      if (entry.stdout) {
+        const pre = document.createElement('pre');
+        pre.className = 'pc-term-stdout';
+        pre.textContent = entry.stdout;
+        row.appendChild(pre);
+      }
+      if (entry.stderr) {
+        const pre = document.createElement('pre');
+        pre.className = 'pc-term-stderr';
+        pre.textContent = entry.stderr;
+        row.appendChild(pre);
+      }
+      pcTerminalOutput.appendChild(row);
+    }
+    pcTerminalOutput.scrollTop = pcTerminalOutput.scrollHeight;
+  }
+
+  function openPcBridgeModal() {
+    pcDefaultCwdInput.value = pcBridgeState.config.defaultCwd || '';
+    pcTokenInput.value = pcBridgeState.config.token || '';
+    renderPcBridgeUi();
+    openModal('pcBridgeModal');
+    pingPcBridge();
+  }
+
+  document.getElementById('btnOpenPcBridge').addEventListener('click', openPcBridgeModal);
+  document.getElementById('btnTermConnectPc').addEventListener('click', openPcBridgeModal);
+  document.getElementById('btnTermClear').addEventListener('click', () => {
+    pcBridgeState.terminalHistory = [];
+    renderPcTerminal();
+  });
+
+  document.getElementById('btnPcCheckNow').addEventListener('click', async () => {
+    const tokenVal = pcTokenInput.value.trim();
+    if (tokenVal && tokenVal !== pcBridgeState.config.token) {
+      savePcConfig({ token: tokenVal });
+    }
+    const res = await pingPcBridge();
+    if (res.ok) {
+      showToast(`Connected to ${res.info?.hostname || 'Local PC'}!`, 'success');
+    } else {
+      showToast(res.error || 'Local PC Bridge is not running yet.', 'error');
+    }
+  });
+
+  document.getElementById('btnDownloadWinBridge').addEventListener('click', () => {
+    downloadWindowsLauncher();
+    showToast('Downloaded start-flux-pc.bat — double-click it once to connect your PC!', 'success');
+  });
+
+  document.getElementById('btnDownloadUnixBridge').addEventListener('click', () => {
+    downloadUnixLauncher();
+    showToast('Downloaded start-flux-pc.sh — run "bash start-flux-pc.sh" once to connect!', 'success');
+  });
+
+  document.getElementById('btnSavePcConfig').addEventListener('click', () => {
+    savePcConfig({
+      defaultCwd: pcDefaultCwdInput.value.trim(),
+      token: pcTokenInput.value.trim() || pcBridgeState.config.token
+    });
+    showToast('Saved Local PC settings', 'success');
+    pingPcBridge();
+  });
+
+  document.getElementById('btnCopyPcCmd').addEventListener('click', async () => {
+    const tokenVal = pcTokenInput.value.trim() || pcBridgeState.config.token;
+    if (tokenVal !== pcBridgeState.config.token) savePcConfig({ token: tokenVal });
+    const cmd = `FLUX_PC_TOKEN="${tokenVal}" node flux-pc-bridge.mjs`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      showToast('Copied bridge command to clipboard', 'success');
+    } catch {
+      showToast(cmd, 'info');
+    }
+  });
+
+  document.getElementById('btnPcOpenTerminal').addEventListener('click', () => {
+    closeModal('pcBridgeModal');
+    drawerCtrl.openWorkspaceTab('terminal');
+  });
+
+  pcTerminalForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cmd = pcTerminalInput.value.trim();
+    if (!cmd) return;
+    if (!pcBridgeState.connected) {
+      const check = await pingPcBridge();
+      if (!check.ok) {
+        showToast('Connect your Local PC Bridge first to run real shell commands.', 'error');
+        openPcBridgeModal();
+        return;
+      }
+    }
+    pcTerminalInput.value = '';
+    pcTerminalInput.disabled = true;
+    try {
+      await pcExec(cmd);
+    } catch (err) {
+      showToast(`Command failed: ${err?.message || 'Bridge error'}`, 'error');
+    } finally {
+      pcTerminalInput.disabled = false;
+      pcTerminalInput.focus();
+    }
+  });
+
+  on('pc:change', renderPcBridgeUi);
+  on('pc:terminal', renderPcTerminal);
+  renderPcBridgeUi();
+
   // Right Overview & Links Rail (Antigravity-style)
   const overviewRail = document.getElementById('overviewRail');
   const overviewFilesCount = document.getElementById('overviewFilesCount');
@@ -787,6 +976,9 @@ function bootstrap() {
     // Connected Apps list
     overviewConnectedList.innerHTML = '';
     const connectedItems = [];
+    if (pcBridgeState.connected) {
+      connectedItems.push({ label: `🖥 Local PC · ${pcBridgeState.info?.hostname || 'Online'}` });
+    }
     if (state.integrations.vercel?.connected) {
       connectedItems.push({ label: `▲ Vercel · ${state.integrations.vercel.username}` });
     }
@@ -797,7 +989,7 @@ function bootstrap() {
       connectedItems.push({ label: `🔌 ${c.name}` });
     }
     if (connectedItems.length === 0) {
-      overviewConnectedList.innerHTML = '<div class="overview-empty">Click Plugins to connect Vercel, GitHub &amp; apps</div>';
+      overviewConnectedList.innerHTML = '<div class="overview-empty">Click Connect PC or Plugins to link tools</div>';
     } else {
       for (const item of connectedItems) {
         const div = document.createElement('div');
@@ -832,8 +1024,7 @@ function bootstrap() {
   document.getElementById('btnOverviewReview').addEventListener('click', () => drawerCtrl.openWorkspaceTab('preview'));
   document.getElementById('btnOverviewFiles').addEventListener('click', () => drawerCtrl.openWorkspaceTab('code'));
   document.getElementById('btnOverviewTerminal').addEventListener('click', () => {
-    drawerCtrl.openWorkspaceTab('preview');
-    document.getElementById('consoleDrawer').classList.remove('collapsed');
+    drawerCtrl.openWorkspaceTab('terminal');
   });
   document.getElementById('btnOverviewPlugins').addEventListener('click', () => {
     pluginsHub.render();
@@ -845,6 +1036,7 @@ function bootstrap() {
   on('conversation:change', renderOverviewRail);
   on('project:change', renderOverviewRail);
   on('integrations:change', renderOverviewRail);
+  on('pc:change', renderOverviewRail);
   on('links:change', renderOverviewRail);
   on('drawer:change', renderOverviewRail);
 
@@ -988,10 +1180,13 @@ function bootstrap() {
       previewCtrl.refreshNow();
       showToast('Workspace saved & preview refreshed', 'success');
     } else if (e.key === 'Escape') {
-      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'searchModal', 'adminModal'].forEach(closeModal);
+      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'pcBridgeModal', 'searchModal', 'adminModal'].forEach(closeModal);
       closeAllPopovers();
     }
   });
+
+  // Silently auto-reconnect to Local PC Bridge if already running on user's PC
+  pingPcBridge();
 
   fetchServerStatus().then(() => {
     const isAdminRoute =

@@ -1,4 +1,15 @@
 import {
+  pcBridgeState,
+  pcExec,
+  pcKeyboard,
+  pcListDir,
+  pcMouse,
+  pcOpenApp,
+  pcReadFile,
+  pcScreenshot,
+  pcWriteFile
+} from './pc-bridge.js';
+import {
   addProjectLink,
   addRequestLog,
   allowToolForever,
@@ -13,30 +24,42 @@ import {
   upsertFile
 } from './state.js';
 
-const MAX_AGENT_STEPS = 12;
+const MAX_AGENT_STEPS = 14;
 
-const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding agent inside Flux AI (an Antigravity-inspired AI engineering studio).
-You have live workspace tools to inspect, create, update, patch, search, and delete files in the user's project (and automatically write them to disk when a local PC folder is linked), plus connected integration tools (Vercel deployment, GitHub repo/push, and user-connected external REST APIs/apps) when enabled in Plugins.
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding & desktop agent inside FLUX AI (an Antigravity-class engineering studio).
+You support ANY programming language (Python, Node.js, TypeScript, React, Next.js, Go, Rust, Java, C/C++, C#, PHP, SQL, HTML/CSS/JS, Bash, etc.).
+
+Capabilities:
+- Workspace tools: update_plan (live task checklist shown to the user), list_files, read_file, write_file, patch_file, delete_file, search_files.
+- When the user's Local PC Bridge is connected, you ALSO have full real OS tools: pc_run_command (install packages like npm/pip/cargo, compile/run any language), pc_list_dir, pc_read_file, pc_write_file, pc_open_app, pc_screenshot (see the real screen via vision), pc_mouse (click/move), and pc_keyboard (press arrow keys/WASD/Space/type to operate apps or play games autonomously!).
+- When Vercel, GitHub, or Custom App connectors are connected in Plugins, you can deploy live to Vercel, push to GitHub, or call connected REST APIs.
 
 Guidelines:
-- For coding, UI, or web app requests, create clean, complete, production-ready HTML/CSS/Vanilla JS files directly using write_file or patch_file rather than only pasting snippets in chat.
-- For casual conversation, greetings, or questions, reply concisely without unnecessary tool calls.
-- When the user asks to deploy to Vercel, push to GitHub, or interact with a connected external app: use the corresponding tool if connected, or tell them to connect the plugin in Plugins (left sidebar) if not yet connected.
-- Keep stylesheet/script references relative (href="styles.css", src="app.js") so both Live Preview and Vercel deployments work seamlessly.
-- If the user writes in Sinhala or Singlish, reply warmly in matching Singlish/English while writing clean code.
-- Keep your final summary concise and list created/updated files or deployed URLs.`;
+- For multi-step builds, package installs, PC automation, or playing a game, ALWAYS call update_plan first with 3-6 concise steps (marking the active step "in_progress" and updating completed steps to "done").
+- For casual greetings or simple questions, answer directly without unnecessary tool calls.
+- When asked to play a game or control the PC: if Local PC Bridge is connected, use pc_screenshot -> analyze screen -> pc_mouse / pc_keyboard in a loop; if Local PC Bridge is not connected yet, tell the user to click "Connect PC" in the bottom-left sidebar once to enable full PC & game control (and if they want a playable browser game right now, you can also build one in the workspace!).
+- If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic code.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
 
-const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files using list_files, read_file, and search_files, but do NOT modify files or trigger external deployments yet. Present a clear implementation plan and wait for confirmation.`;
+const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files and call update_plan, but do NOT modify files, run commands, or trigger external actions yet. Present a clear implementation plan and wait for confirmation.`;
 
 const TOOL_NAMESPACES = {
+  update_plan: 'flux/update_plan',
   list_files: 'workspace/list_files',
   read_file: 'workspace/read_file',
   write_file: 'workspace/write_file',
   patch_file: 'workspace/patch_file',
   delete_file: 'workspace/delete_file',
   search_files: 'workspace/search_files',
+  pc_run_command: 'pc/run_command',
+  pc_list_dir: 'pc/list_dir',
+  pc_read_file: 'pc/read_file',
+  pc_write_file: 'pc/write_file',
+  pc_open_app: 'pc/open_app',
+  pc_screenshot: 'pc/screenshot',
+  pc_mouse: 'pc/mouse',
+  pc_keyboard: 'pc/keyboard',
   deploy_to_vercel: 'vercel/deploy_to_vercel',
   vercel_list_projects: 'vercel/list_projects',
   github_create_repo: 'github/create_repo',
@@ -49,6 +72,11 @@ const APPROVAL_REQUIRED_TOOLS = new Set([
   'write_file',
   'patch_file',
   'delete_file',
+  'pc_run_command',
+  'pc_write_file',
+  'pc_open_app',
+  'pc_mouse',
+  'pc_keyboard',
   'deploy_to_vercel',
   'github_create_repo',
   'github_push_files',
@@ -63,8 +91,30 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
   const readOnlyTools = [
     {
       type: 'function',
+      name: 'update_plan',
+      description: 'Show or update a live progress checklist card in the chat UI for multi-step tasks.',
+      parameters: {
+        type: 'object',
+        properties: {
+          steps: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Short step description (3-7 words)' },
+                status: { type: 'string', enum: ['pending', 'in_progress', 'done', 'failed'] }
+              },
+              required: ['title', 'status']
+            }
+          }
+        },
+        required: ['steps']
+      }
+    },
+    {
+      type: 'function',
       name: 'list_files',
-      description: 'List all files currently in the active Flux project workspace.',
+      description: 'List all files currently in the active Flux workspace.',
       parameters: { type: 'object', properties: {} }
     },
     {
@@ -74,7 +124,7 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Relative file path (e.g. index.html)' }
+          path: { type: 'string', description: 'Relative file path (e.g. main.py, index.html, package.json)' }
         },
         required: ['path']
       }
@@ -97,12 +147,12 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     {
       type: 'function',
       name: 'write_file',
-      description: 'Create a new file or completely overwrite an existing file in the workspace (and connected local PC folder if linked).',
+      description: 'Create or overwrite a file in ANY language in the active workspace (and synced local PC folder if linked).',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Relative file path (e.g. index.html, styles.css, app.js)' },
-          content: { type: 'string', description: 'Full file content to write' }
+          path: { type: 'string', description: 'Relative file path (e.g. app.py, index.html, main.go, package.json)' },
+          content: { type: 'string', description: 'Full file content' }
         },
         required: ['path', 'content']
       }
@@ -135,20 +185,119 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
     }
   ];
 
+  const pcTools = [];
+  if (pcBridgeState.connected && execMode !== 'Plan') {
+    pcTools.push(
+      {
+        type: 'function',
+        name: 'pc_run_command',
+        description: 'Execute a real shell/PowerShell/bash command on the user\'s PC (install packages via npm/pip/cargo, compile or run Python/Node/Go/Rust/Java/C++, start servers, inspect system).',
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Shell command to execute on the user\'s PC' },
+            cwd: { type: 'string', description: 'Optional working directory path on the PC' }
+          },
+          required: ['command']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_list_dir',
+        description: 'List files and folders inside a directory on the user\'s PC.',
+        parameters: {
+          type: 'object',
+          properties: {
+            dir: { type: 'string', description: 'Absolute or relative directory path on the PC' }
+          }
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_read_file',
+        description: 'Read a text/code file directly from the user\'s PC.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'File path on the PC' }
+          },
+          required: ['path']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_write_file',
+        description: 'Write a file directly anywhere on the user\'s PC.',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'File path on the PC' },
+            content: { type: 'string', description: 'Full file content' }
+          },
+          required: ['path', 'content']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_open_app',
+        description: 'Launch an application, game, or URL on the user\'s PC (e.g. notepad, calc, https://..., or executable path).',
+        parameters: {
+          type: 'object',
+          properties: {
+            target: { type: 'string', description: 'App name, file path, or URL to open' }
+          },
+          required: ['target']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_screenshot',
+        description: 'Capture a live PNG screenshot of the user\'s PC screen so you can visually inspect desktop apps, browsers, or games.',
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        type: 'function',
+        name: 'pc_mouse',
+        description: 'Move or click the mouse cursor at screen pixel coordinates (x, y) on the user\'s PC.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['move', 'click', 'double_click', 'right_click'] },
+            x: { type: 'number', description: 'X pixel coordinate on screen' },
+            y: { type: 'number', description: 'Y pixel coordinate on screen' },
+            button: { type: 'string', enum: ['left', 'right'] }
+          },
+          required: ['action', 'x', 'y']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_keyboard',
+        description: 'Send keyboard input (type text or press keys like Space, Enter, Up, Down, Left, Right, W, A, S, D, Escape) to control apps or play games on the user\'s PC.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['press', 'type'] },
+            keys: { type: 'string', description: 'Key name for press (e.g. Space, Up, Left, Right, Enter, w)' },
+            text: { type: 'string', description: 'Text string to type when action is type' }
+          },
+          required: ['action']
+        }
+      }
+    );
+  }
+
   const integrationTools = [];
   if (state.integrations.vercel?.connected) {
     integrationTools.push(
       {
         type: 'function',
         name: 'deploy_to_vercel',
-        description: 'Deploy all files in the active Flux workspace directly to the user\'s connected Vercel account and return the live HTTPS URL.',
+        description: 'Deploy all files in the active workspace directly to the user\'s connected Vercel account and return the live HTTPS URL.',
         parameters: {
           type: 'object',
           properties: {
-            project_name: {
-              type: 'string',
-              description: 'Lowercase URL-safe Vercel project name (e.g. my-calculator-app)'
-            }
+            project_name: { type: 'string', description: 'Lowercase URL-safe Vercel project name' }
           },
           required: ['project_name']
         }
@@ -171,9 +320,9 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
         parameters: {
           type: 'object',
           properties: {
-            name: { type: 'string', description: 'Repository name (e.g. flux-calculator)' },
-            description: { type: 'string', description: 'Short repository description' },
-            private: { type: 'boolean', description: 'True for private repo, false for public' }
+            name: { type: 'string', description: 'Repository name' },
+            description: { type: 'string', description: 'Short description' },
+            private: { type: 'boolean', description: 'True for private, false for public' }
           },
           required: ['name']
         }
@@ -212,8 +361,8 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
         properties: {
           connector_name: { type: 'string', description: `Exact name of connected app (${names})` },
           method: { type: 'string', description: 'HTTP method: GET, POST, PUT, PATCH, DELETE' },
-          path: { type: 'string', description: 'Relative path appended to the connector base URL (e.g. /items or empty string for webhooks)' },
-          body: { type: 'object', description: 'Optional JSON request body for POST/PUT/PATCH' }
+          path: { type: 'string', description: 'Relative path appended to the connector base URL' },
+          body: { type: 'object', description: 'Optional JSON request body' }
         },
         required: ['connector_name', 'method']
       }
@@ -223,7 +372,7 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
   const tools =
     execMode === 'Plan'
       ? [...readOnlyTools]
-      : [...readOnlyTools, ...writeTools, ...integrationTools];
+      : [...readOnlyTools, ...writeTools, ...pcTools, ...integrationTools];
 
   if (includeGoogleSearch) {
     tools.push({ type: 'google_search' });
@@ -242,21 +391,35 @@ async function callIntegrationsApi(provider, action, token, params = {}) {
   return res.json();
 }
 
-async function executeTool(name, args = {}) {
+async function executeTool(name, args = {}, assistantMsg = null) {
   const proj = getActiveProject();
 
+  if (name === 'update_plan') {
+    const steps = Array.isArray(args.steps)
+      ? args.steps.map((s) => ({
+          title: String(s?.title || '').trim(),
+          status: ['pending', 'in_progress', 'done', 'failed'].includes(s?.status) ? s.status : 'pending'
+        }))
+      : [];
+    if (assistantMsg) {
+      assistantMsg.planSteps = steps;
+    }
+    return { ok: true, count: steps.length };
+  }
+
   if (name === 'list_files') {
-    const entries = Object.entries(proj.files).map(([path, content]) => ({
+    const files = proj?.files || {};
+    const entries = Object.entries(files).map(([path, content]) => ({
       path,
       lines: String(content || '').split('\n').length,
       bytes: new Blob([content || '']).size
     }));
-    return { ok: true, activeFile: proj.activeFile, files: entries };
+    return { ok: true, activeFile: proj?.activeFile || '', files: entries };
   }
 
   if (name === 'read_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
+    if (!proj || !(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     return { ok: true, path: clean, content: proj.files[clean] };
   }
 
@@ -270,7 +433,7 @@ async function executeTool(name, args = {}) {
 
   if (name === 'patch_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
+    if (!proj || !(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     const existing = proj.files[clean];
     const target = String(args.target ?? '');
     const replacement = String(args.replacement ?? '');
@@ -283,7 +446,7 @@ async function executeTool(name, args = {}) {
 
   if (name === 'delete_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
-    if (!(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
+    if (!proj || !(clean in proj.files)) return { ok: false, error: `File not found: ${clean}` };
     deleteFile(clean);
     return { ok: true, deleted: clean };
   }
@@ -291,7 +454,7 @@ async function executeTool(name, args = {}) {
   if (name === 'search_files') {
     const query = String(args.query || '').toLowerCase();
     const matches = [];
-    for (const [path, content] of Object.entries(proj.files)) {
+    for (const [path, content] of Object.entries(proj?.files || {})) {
       String(content || '')
         .split('\n')
         .forEach((line, idx) => {
@@ -303,16 +466,42 @@ async function executeTool(name, args = {}) {
     return { ok: true, query: args.query, matches: matches.slice(0, 40) };
   }
 
+  // Real Local PC Bridge Tools
+  if (name === 'pc_run_command') {
+    return pcExec(String(args.command || ''), String(args.cwd || ''));
+  }
+  if (name === 'pc_list_dir') {
+    return pcListDir(String(args.dir || ''));
+  }
+  if (name === 'pc_read_file') {
+    return pcReadFile(String(args.path || ''));
+  }
+  if (name === 'pc_write_file') {
+    return pcWriteFile(String(args.path || ''), String(args.content ?? ''));
+  }
+  if (name === 'pc_open_app') {
+    return pcOpenApp(String(args.target || ''));
+  }
+  if (name === 'pc_screenshot') {
+    return pcScreenshot();
+  }
+  if (name === 'pc_mouse') {
+    return pcMouse(args);
+  }
+  if (name === 'pc_keyboard') {
+    return pcKeyboard(args);
+  }
+
   // Vercel Integration Tools
   if (name === 'deploy_to_vercel') {
     const { token, teamId } = state.integrations.vercel || {};
     const res = await callIntegrationsApi('vercel', 'deploy', token, {
-      projectName: args.project_name || proj.name,
+      projectName: args.project_name || proj?.name || 'flux-app',
       teamId,
-      files: proj.files
+      files: proj?.files || {}
     });
     if (res.ok && res.url) {
-      addProjectLink({ title: `${res.projectName || proj.name} — Live App`, url: res.url, kind: 'vercel' });
+      addProjectLink({ title: `${res.projectName || proj?.name} — Live App`, url: res.url, kind: 'vercel' });
     }
     return res;
   }
@@ -335,10 +524,10 @@ async function executeTool(name, args = {}) {
   if (name === 'github_push_files') {
     const { token } = state.integrations.github || {};
     const res = await callIntegrationsApi('github', 'push_files', token, {
-      repo: args.repo || proj.name,
+      repo: args.repo || proj?.name || 'flux-project',
       branch: args.branch || 'main',
-      message: args.commit_message || 'feat: push workspace files from Flux AI',
-      files: proj.files
+      message: args.commit_message || 'feat: push workspace files from FLUX AI',
+      files: proj?.files || {}
     });
     if (res.ok && res.url) {
       addProjectLink({ title: res.repo || args.repo, url: res.url, kind: 'github' });
@@ -521,25 +710,35 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     createdAt: Date.now()
   };
 
+  const requestStartedAt = Date.now();
   const assistantMsg = {
     id: `msg_${Date.now()}_a`,
     role: 'assistant',
     model: state.settings.model,
     thought: '',
     text: '',
+    planSteps: [],
     toolCalls: [],
     modifiedFiles: [],
     createdLinks: [],
     usage: null,
     error: null,
     streaming: true,
-    createdAt: Date.now()
+    startedAt: requestStartedAt,
+    elapsedSec: 0,
+    createdAt: requestStartedAt
   };
 
   conv.messages.push(userMsg, assistantMsg);
   saveProjects();
   emit('projects:list', state.projects);
   emit('chat:change', conv.messages);
+
+  // Live 1s thinking timer tick
+  const timerHandle = setInterval(() => {
+    assistantMsg.elapsedSec = Math.max(1, Math.floor((Date.now() - requestStartedAt) / 1000));
+    emit('chat:timer', { id: assistantMsg.id, elapsedSec: assistantMsg.elapsedSec });
+  }, 1000);
 
   activeAbortController = new AbortController();
   const signal = activeAbortController.signal;
@@ -554,9 +753,11 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
         : SYSTEM_INSTRUCTION_AGENT;
   const systemInstruction = state.settings.customSystemPrompt?.trim() || defaultInstruction;
   const maxSteps = Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
-  const requestStartedAt = Date.now();
 
   const connectedList = [];
+  if (pcBridgeState.connected) {
+    connectedList.push(`Local PC Bridge (${pcBridgeState.info?.platform || 'OS'} · ${pcBridgeState.info?.hostname || 'PC'} · cwd: ${pcBridgeState.info?.cwd || ''})`);
+  }
   if (state.integrations.vercel?.connected) connectedList.push(`Vercel (${state.integrations.vercel.username})`);
   if (state.integrations.github?.connected) connectedList.push(`GitHub (@${state.integrations.github.username})`);
   for (const c of state.integrations.customConnectors || []) {
@@ -568,7 +769,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
     const fileKeys = Object.keys(proj.files);
     const fileListSummary = fileKeys.length > 0 ? fileKeys.join(', ') : '(empty workspace — no files yet)';
     const folderNote = proj.localFolderName ? ` | Local PC Folder: "${proj.localFolderName}"` : '';
-    const pluginNote = connectedList.length > 0 ? ` | Connected Apps: ${connectedList.join(', ')}` : '';
+    const pluginNote = connectedList.length > 0 ? ` | Active Integrations: ${connectedList.join(', ')}` : '';
     let attachedSnippet = '';
     for (const f of mentionedFiles) {
       if (f in proj.files) {
@@ -662,7 +863,9 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
                 summary: 'Running...'
               };
               pendingCallsByIndex.set(event.index, callObj);
-              assistantMsg.toolCalls.push(callObj);
+              if (step.name !== 'update_plan') {
+                assistantMsg.toolCalls.push(callObj);
+              }
               emit('chat:change', conv.messages);
             } else if (step.type === 'google_search_call') {
               const searchObj = {
@@ -768,7 +971,6 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
           }
         }
 
-        // Save sanitized display args (truncate giant file bodies for compact JSON preview)
         call.args = Object.fromEntries(
           Object.entries(parsedArgs || {}).map(([k, v]) => [
             k,
@@ -777,6 +979,8 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
         );
         call.target =
           parsedArgs.path ||
+          parsedArgs.command ||
+          parsedArgs.target ||
           parsedArgs.project_name ||
           parsedArgs.repo ||
           parsedArgs.name ||
@@ -784,7 +988,6 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
           parsedArgs.query ||
           '';
 
-        // Ask approval if in Request Review mode
         call.summary = 'Waiting for approval...';
         emit('chat:change', conv.messages);
         const decision = await requestApprovalIfNeeded(call.name, call.args, execMode);
@@ -797,18 +1000,22 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
         } else {
           call.summary = 'Running...';
           emit('chat:change', conv.messages);
-          result = await executeTool(call.name, parsedArgs);
+          result = await executeTool(call.name, parsedArgs, assistantMsg);
           call.status = result.ok ? 'done' : 'error';
           call.summary = result.ok
             ? call.name === 'write_file'
               ? `${result.lines} lines`
-              : call.name === 'list_files'
-                ? `${result.files.length} files`
-                : call.name === 'deploy_to_vercel'
-                  ? 'Deployed live'
-                  : call.name === 'github_push_files'
-                    ? `${result.pushedFiles} files pushed`
-                    : 'Done'
+              : call.name === 'pc_run_command'
+                ? `exit ${result.exitCode ?? 0}`
+                : call.name === 'pc_screenshot'
+                  ? `${result.width || ''}x${result.height || ''} PNG`
+                  : call.name === 'list_files'
+                    ? `${result.files.length} files`
+                    : call.name === 'deploy_to_vercel'
+                      ? 'Deployed live'
+                      : call.name === 'github_push_files'
+                        ? `${result.pushedFiles} files pushed`
+                        : 'Done'
             : 'Failed';
 
           if (['write_file', 'patch_file', 'delete_file'].includes(call.name) && result.ok) {
@@ -828,13 +1035,29 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
           }
         }
 
+        // Multimodal screenshot result feeds live PNG directly back to Gemini Vision!
+        let resultContent;
+        if (call.name === 'pc_screenshot' && result.ok && result.data) {
+          resultContent = [
+            {
+              type: 'text',
+              text: JSON.stringify({ ok: true, width: result.width, height: result.height })
+            },
+            {
+              type: 'image',
+              data: result.data,
+              mime_type: result.mimeType || 'image/png'
+            }
+          ];
+        } else {
+          resultContent = [{ type: 'text', text: JSON.stringify(result) }];
+        }
+
         functionResults.push({
           type: 'function_result',
           name: call.name,
           call_id: call.id,
-          result: {
-            content: [{ type: 'text', text: JSON.stringify(result) }]
-          }
+          result: { content: resultContent }
         });
       }
 
@@ -857,6 +1080,8 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       assistantMsg.error = err.message || 'Failed to communicate with Gemini API.';
     }
   } finally {
+    clearInterval(timerHandle);
+    assistantMsg.elapsedSec = Math.max(1, Math.floor((Date.now() - requestStartedAt) / 1000));
     addRequestLog({
       model: state.settings.model,
       mode: `${envMode}/${execMode}`,
@@ -889,11 +1114,12 @@ export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview
   state.isGenerating = true;
   emit('agent:status', { isGenerating: true });
 
+  const startedAt = Date.now();
   const userMsg = {
     id: `msg_${Date.now()}_du`,
     role: 'user',
     text: 'Build a sleek interactive Pomodoro Focus Timer with session tracking and Spacebar shortcut.',
-    createdAt: Date.now()
+    createdAt: startedAt
   };
 
   const assistantMsg = {
@@ -902,13 +1128,21 @@ export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview
     model: 'Flux Demo',
     thought: '',
     text: '',
+    planSteps: [
+      { title: 'Design Focus Timer layout and modes', status: 'in_progress' },
+      { title: 'Build SVG progress ring & CSS styling', status: 'pending' },
+      { title: 'Wire countdown logic & Spacebar shortcut', status: 'pending' },
+      { title: 'Verify live preview rendering', status: 'pending' }
+    ],
     toolCalls: [],
     modifiedFiles: [],
     createdLinks: [],
     usage: null,
     error: null,
     streaming: true,
-    createdAt: Date.now()
+    startedAt,
+    elapsedSec: 1,
+    createdAt: startedAt
   };
 
   conv.messages.push(userMsg, assistantMsg);
@@ -918,7 +1152,7 @@ export async function runInteractiveDemo({ onWorkspaceUpdated, onAutoOpenPreview
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assistantMsg.thought = 'Designing a minimalist Focus Timer with circular SVG ring, 25m / 5m / 15m presets, Spacebar shortcut, and completed session counter...';
   emit('chat:change', conv.messages);
-  await wait(400);
+  await wait(350);
 
   const demoFiles = {
     'index.html': `<!DOCTYPE html>
@@ -1035,7 +1269,9 @@ render();
 `
   };
 
-  for (const [path, content] of Object.entries(demoFiles)) {
+  const entries = Object.entries(demoFiles);
+  for (let i = 0; i < entries.length; i++) {
+    const [path, content] = entries[i];
     const call = {
       id: `demo_${path}`,
       name: 'write_file',
@@ -1052,12 +1288,17 @@ render();
     call.status = 'done';
     call.summary = `${content.split('\n').length} lines`;
     assistantMsg.modifiedFiles.push(path);
+    assistantMsg.planSteps[i].status = 'done';
+    if (assistantMsg.planSteps[i + 1]) assistantMsg.planSteps[i + 1].status = 'in_progress';
+    assistantMsg.elapsedSec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
     if (onWorkspaceUpdated) onWorkspaceUpdated();
     emit('chat:change', conv.messages);
   }
 
-  assistantMsg.text = 'Built the **Flux Focus Timer** across `index.html`, `styles.css`, and `app.js`. Connect **Vercel** or **GitHub** in **Plugins** to deploy or push it directly from chat.';
+  assistantMsg.planSteps[3].status = 'done';
+  assistantMsg.text = 'Built the **Flux Focus Timer** across `index.html`, `styles.css`, and `app.js`. Connect your **Local PC Bridge** (bottom-left sidebar) to run Python/Node/Go/Rust, install packages, control your PC, or play games autonomously.';
   assistantMsg.streaming = false;
+  assistantMsg.elapsedSec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
   conv.updatedAt = Date.now();
   proj.updatedAt = Date.now();
   state.isGenerating = false;

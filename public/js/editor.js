@@ -19,9 +19,27 @@ export function getFileMeta(filename = '') {
     html: { label: 'HTML', dot: 'ext-html' },
     htm: { label: 'HTML', dot: 'ext-html' },
     css: { label: 'CSS', dot: 'ext-css' },
+    scss: { label: 'SCSS', dot: 'ext-css' },
     js: { label: 'JavaScript', dot: 'ext-js' },
     mjs: { label: 'JavaScript', dot: 'ext-js' },
-    ts: { label: 'TypeScript', dot: 'ext-js' },
+    jsx: { label: 'React JSX', dot: 'ext-css' },
+    ts: { label: 'TypeScript', dot: 'ext-css' },
+    tsx: { label: 'React TSX', dot: 'ext-css' },
+    py: { label: 'Python', dot: 'ext-json' },
+    go: { label: 'Go', dot: 'ext-svg' },
+    rs: { label: 'Rust', dot: 'ext-html' },
+    java: { label: 'Java', dot: 'ext-html' },
+    c: { label: 'C', dot: 'ext-css' },
+    cpp: { label: 'C++', dot: 'ext-css' },
+    h: { label: 'C/C++ Header', dot: 'ext-css' },
+    cs: { label: 'C#', dot: 'ext-json' },
+    php: { label: 'PHP', dot: 'ext-css' },
+    rb: { label: 'Ruby', dot: 'ext-html' },
+    sh: { label: 'Shell', dot: 'ext-json' },
+    bat: { label: 'Batch', dot: 'ext-json' },
+    sql: { label: 'SQL', dot: 'ext-js' },
+    yml: { label: 'YAML', dot: 'ext-svg' },
+    yaml: { label: 'YAML', dot: 'ext-svg' },
     json: { label: 'JSON', dot: 'ext-json' },
     svg: { label: 'SVG', dot: 'ext-svg' },
     md: { label: 'Markdown', dot: 'ext-md' }
@@ -30,7 +48,7 @@ export function getFileMeta(filename = '') {
 }
 
 /**
- * Lightweight, zero-dependency syntax highlighter for HTML, CSS, JS, and JSON.
+ * Lightweight, zero-dependency multi-language syntax highlighter.
  */
 function highlightCode(code, filename = '') {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
@@ -47,7 +65,7 @@ function highlightCode(code, filename = '') {
     return html + '\n';
   }
 
-  if (ext === 'css') {
+  if (ext === 'css' || ext === 'scss') {
     html = html
       .replace(/(\/\*[\s\S]*?\*\/)/g, '<span class="tok-comment">$1</span>')
       .replace(/(^|\n)([ \t]*)([a-zA-Z-]+)(?=\s*:)/g, '$1$2<span class="tok-prop">$3</span>')
@@ -64,7 +82,12 @@ function highlightCode(code, filename = '') {
     return html + '\n';
   }
 
-  if (['js', 'mjs', 'ts'].includes(ext)) {
+  const CODE_EXTS = new Set([
+    'js', 'mjs', 'jsx', 'ts', 'tsx', 'py', 'go', 'rs', 'java',
+    'c', 'cpp', 'h', 'cs', 'php', 'rb', 'sh', 'sql'
+  ]);
+
+  if (CODE_EXTS.has(ext)) {
     const tokens = [];
     const stash = (cls, text) => {
       const idx = tokens.length;
@@ -72,11 +95,15 @@ function highlightCode(code, filename = '') {
       return `\u0000T${idx}\u0000`;
     };
 
+    const commentRe = ['py', 'rb', 'sh'].includes(ext)
+      ? /(#[^\n]*)/g
+      : /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)/g;
+
     html = html
-      .replace(/(\/\*[\s\S]*?\*\/|\/\/[^\n]*)/g, (m) => stash('tok-comment', m))
+      .replace(commentRe, (m) => stash('tok-comment', m))
       .replace(/(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/g, (m) => stash('tok-string', m))
       .replace(
-        /\b(const|let|var|function|return|if|else|for|while|switch|case|break|continue|async|await|import|export|from|default|new|class|extends|try|catch|finally|throw|typeof|true|false|null|undefined)\b/g,
+        /\b(const|let|var|function|def|fn|func|pub|struct|enum|impl|interface|type|return|if|elif|else|for|in|while|match|switch|case|break|continue|async|await|import|export|from|default|new|class|extends|implements|try|catch|except|finally|raise|throw|typeof|package|using|namespace|void|int|float|double|string|bool|boolean|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE|TABLE|true|false|True|False|None|null|undefined|self|this)\b/g,
         '<span class="tok-keyword">$1</span>'
       )
       .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-number">$1</span>')

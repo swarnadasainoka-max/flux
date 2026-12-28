@@ -1456,12 +1456,15 @@ a:hover {
   overflow: hidden;
 }
 
-.drawer-body.mode-preview .drawer-code-pane { display: none; }
+.drawer-body.mode-preview .drawer-code-pane,
+.drawer-body.mode-preview .drawer-terminal-pane { display: none; }
 .drawer-body.mode-preview .drawer-preview-pane { flex: 1; }
 
-.drawer-body.mode-code .drawer-preview-pane { display: none; }
+.drawer-body.mode-code .drawer-preview-pane,
+.drawer-body.mode-code .drawer-terminal-pane { display: none; }
 .drawer-body.mode-code .drawer-code-pane { flex: 1; }
 
+.drawer-body.mode-split .drawer-terminal-pane { display: none; }
 .drawer-body.mode-split .drawer-code-pane {
   flex: 1;
   min-height: 180px;
@@ -1473,8 +1476,13 @@ a:hover {
   min-height: 180px;
 }
 
+.drawer-body.mode-terminal .drawer-code-pane,
+.drawer-body.mode-terminal .drawer-preview-pane { display: none; }
+.drawer-body.mode-terminal .drawer-terminal-pane { flex: 1; }
+
 .drawer-code-pane,
-.drawer-preview-pane {
+.drawer-preview-pane,
+.drawer-terminal-pane {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -2736,6 +2744,312 @@ a:hover {
   flex-direction: column;
   gap: 7px;
 }
+
+/* ==========================================================================
+   Antigravity Live Progress Checklist & Thinking Timer
+   ========================================================================== */
+
+.plan-checklist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin: 4px 0 6px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.plan-step-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.plan-step-row.status-in_progress {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.plan-step-row.status-done {
+  color: var(--text-secondary);
+}
+
+.plan-step-row.status-failed {
+  color: var(--coral);
+}
+
+.plan-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.plan-icon.pending {
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+}
+
+.plan-icon.done {
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.plan-icon.failed {
+  border-radius: 999px;
+  background: var(--coral-soft);
+  color: var(--coral);
+}
+
+.plan-icon.progress {
+  display: grid;
+  grid-template-columns: repeat(2, 5px);
+  grid-template-rows: repeat(2, 5px);
+  gap: 2.5px;
+  width: 13px;
+  height: 13px;
+  margin: 1.5px;
+}
+
+.plan-icon.progress span {
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--sky);
+  animation: fluxDotPulse 1.1s infinite ease-in-out;
+}
+
+.plan-icon.progress span:nth-child(2) { animation-delay: 0.18s; }
+.plan-icon.progress span:nth-child(4) { animation-delay: 0.36s; }
+.plan-icon.progress span:nth-child(3) { animation-delay: 0.54s; }
+
+@keyframes fluxDotPulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+.thinking-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  padding: 2px 0;
+}
+
+.thinking-summary::-webkit-details-marker {
+  display: none;
+}
+
+.thinking-summary:hover {
+  color: var(--text-secondary);
+}
+
+.thinking-chev {
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 0.14s ease;
+}
+
+.thought-block[open] .thinking-chev {
+  transform: rotate(90deg);
+}
+
+/* ==========================================================================
+   Local PC Bridge Status, Terminal Tab & Modal
+   ========================================================================== */
+
+.pc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  margin-left: auto;
+  background: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.pc-status-dot.online {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+}
+
+.pc-terminal-header {
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-faint);
+  background: var(--bg-drawer);
+}
+
+.pc-terminal-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.pc-terminal-meta code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-terminal-output {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--bg-code);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pc-term-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-term-cmd {
+  color: var(--sky);
+  font-weight: 500;
+}
+
+.pc-term-stdout {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+
+.pc-term-stderr {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--coral);
+}
+
+.pc-term-empty {
+  color: var(--text-muted);
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  padding: 18px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pc-terminal-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-faint);
+  background: var(--bg-drawer);
+}
+
+.pc-terminal-prompt {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pc-terminal-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.pc-terminal-input::placeholder {
+  color: var(--text-muted);
+}
+
+.pc-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-stage);
+  border: 1px solid var(--border-subtle);
+}
+
+.pc-status-banner.online {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--accent-soft);
+}
+
+.pc-status-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+}
+
+.pc-download-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pc-cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pc-cap-pill {
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-faint);
+  color: var(--text-secondary);
+}
+
+.ext-py { background: #3b82f6; }
+.ext-ts { background: #0284c7; }
+.ext-go { background: #06b6d4; }
+.ext-rs { background: #f97316; }
+.ext-sh { background: #22c55e; }
+.ext-java { background: #ef4444; }
 
 @media (max-width: 1060px) {
   .overview-rail { display: none; }
