@@ -822,18 +822,25 @@ function bootstrap() {
 
   const pcDetectedToolsRow = document.getElementById('pcDetectedToolsRow');
   const pcStartupRow = document.getElementById('pcStartupRow');
+  const pcManualTokenGroup = document.getElementById('pcManualTokenGroup');
 
   function renderPcBridgeUi() {
     const online = pcBridgeState.connected;
+    const isDesktop = pcBridgeState.isDesktopApp;
     const info = pcBridgeState.info;
     pcStatusDot.classList.toggle('online', online);
-    pcStatusLabel.textContent = online ? 'PC Connected' : 'Connect PC';
+    pcStatusLabel.textContent = isDesktop ? 'Desktop App' : online ? 'PC Connected' : 'Desktop App';
     pcModalStatusBanner.classList.toggle('online', online);
     pcModalDot.classList.toggle('online', online);
     pcTermStatusDot.classList.toggle('online', online);
+    if (pcManualTokenGroup) {
+      pcManualTokenGroup.classList.toggle('hidden', isDesktop);
+    }
 
     if (online && info) {
-      pcModalStatusTitle.textContent = `Connected · ${info.hostname || 'Local PC'}`;
+      pcModalStatusTitle.textContent = isDesktop
+        ? `FLUX AI Desktop Active · ${info.hostname || 'This PC'}`
+        : `Connected · ${info.hostname || 'Local PC'}`;
       pcModalStatusSub.textContent = `${info.platform || ''} (${info.arch || ''}) · ${info.runtime || info.nodeVersion || info.node || 'Ready'}`;
       pcTermStatusText.textContent = `Connected: ${info.hostname || 'Local PC'}`;
       pcTermCwd.textContent = pcBridgeState.config.defaultCwd || info.cwd || info.defaultCwd || '';
@@ -852,8 +859,8 @@ function bootstrap() {
         }
       }
     } else {
-      pcModalStatusTitle.textContent = 'Not Connected';
-      pcModalStatusSub.textContent = 'Download & double-click FluxPCBridge.exe once — no Node.js required.';
+      pcModalStatusTitle.textContent = 'Web Mode (Desktop App Available)';
+      pcModalStatusSub.textContent = 'Install & open FluxAI.exe for standalone Desktop App mode with full PC & multi-language support.';
       pcTermStatusText.textContent = 'Local PC Offline';
       pcTermCwd.textContent = '';
       if (pcStartupRow) pcStartupRow.classList.add('hidden');
@@ -861,19 +868,24 @@ function bootstrap() {
     renderPcTerminal();
   }
 
+  on('preview:live-url', (url) => {
+    previewCtrl.setLiveUrl(url);
+    if (url) drawerCtrl.openWorkspaceTab('preview');
+  });
+
   function renderPcTerminal() {
     pcTerminalOutput.innerHTML = '';
     if (pcBridgeState.terminalHistory.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'pc-term-empty';
       if (pcBridgeState.connected) {
-        empty.innerHTML = '<span>Local PC Bridge is connected! Run any shell command below (e.g. <code>node -v</code>, <code>python3 --version</code>, <code>npm install</code>) or ask Flux in chat.</span>';
+        empty.innerHTML = '<span>Local PC Engine is active! Run any shell command below (e.g. <code>python --version</code>, <code>node -v</code>, <code>npm install</code>) or ask Flux in chat.</span>';
       } else {
-        empty.innerHTML = '<span>Connect your PC once to run Python, Node, Go, Rust, install packages, and let Flux control your PC or play games.</span>';
+        empty.innerHTML = '<span>Install &amp; open FluxAI.exe Desktop App to run Python, React, Node, Go, Rust, install packages, and control your PC or play games.</span>';
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn btn-primary btn-xs';
-        btn.textContent = 'Connect Local PC';
+        btn.textContent = 'Get Desktop App (.exe)';
         btn.addEventListener('click', openPcBridgeModal);
         empty.appendChild(btn);
       }
@@ -929,16 +941,16 @@ function bootstrap() {
     if (res.ok) {
       showToast(`Connected to ${res.info?.hostname || 'Local PC'}!`, 'success');
     } else {
-      showToast(res.error || 'Local PC Bridge is not running yet.', 'error');
+      showToast(res.error || 'Install & open FluxAI.exe Desktop App for instant PC access.', 'error');
     }
   });
 
-  document.getElementById('btnDownloadWinBridge').addEventListener('click', () => {
+  document.getElementById('btnDownloadWinBridge')?.addEventListener('click', () => {
     downloadWindowsLauncher();
     showToast('Downloaded start-flux-pc.bat — double-click it once to connect your PC!', 'success');
   });
 
-  document.getElementById('btnDownloadUnixBridge').addEventListener('click', () => {
+  document.getElementById('btnDownloadUnixBridge')?.addEventListener('click', () => {
     downloadUnixLauncher();
     showToast('Downloaded start-flux-pc.sh — run "bash start-flux-pc.sh" once to connect!', 'success');
   });

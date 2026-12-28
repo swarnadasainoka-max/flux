@@ -34,31 +34,54 @@ const CONSOLE_BRIDGE_SCRIPT = `
 /**
  * Bundles virtual workspace files into a single self-contained HTML string
  * by inlining local CSS stylesheets and JS scripts referenced from index.html.
+ * Also displays clean multi-language project info when non-HTML stacks are open.
  */
 export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
-  const fileCount = Object.keys(filesMap || {}).length;
+  const keys = Object.keys(filesMap || {});
+  const fileCount = keys.length;
   const htmlKey = 'index.html' in filesMap
     ? 'index.html'
-    : Object.keys(filesMap).find((k) => k.endsWith('.html'));
+    : keys.find((k) => k.endsWith('.html'));
 
   if (!htmlKey) {
-    const emptyMsg = fileCount === 0
-      ? 'No files created yet. Select a folder on your PC or ask Flux to build an app.'
-      : 'Workspace has files, but no index.html entry page yet.';
+    if (fileCount === 0) {
+      return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><style>
+        body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#9aa0ab;font-family:Inter,system-ui,sans-serif;text-align:center;padding:24px;}
+        .box{max-width:360px;display:flex;flex-direction:column;align-items:center;gap:10px;}
+        h2{margin:0;font-size:15px;font-weight:600;color:#eceff4;}
+        p{margin:0;font-size:12.5px;line-height:1.55;}
+      </style></head><body><div class="box"><h2>Empty Workspace</h2><p>Ask Flux to build a project in Python, React, Node.js, Go, Rust, Java, C++, or Web — or pick a folder on your PC.</p></div></body></html>`;
+    }
+
+    const fileListHtml = keys
+      .slice(0, 12)
+      .map((f) => `<span style="padding:3px 9px;border-radius:6px;background:#121316;border:1px solid #262932;font-family:monospace;font-size:11.5px;color:#cbd5e1;">${f}</span>`)
+      .join('');
     return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><style>
-      body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#9aa0ab;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;text-align:center;padding:24px;}
-      .box{max-width:340px;display:flex;flex-direction:column;align-items:center;gap:10px;}
-      h2{margin:0;font-size:15px;font-weight:600;color:#eceff4;}
+      body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#9aa0ab;font-family:Inter,system-ui,sans-serif;text-align:center;padding:24px;}
+      .box{max-width:440px;display:flex;flex-direction:column;align-items:center;gap:12px;}
+      h2{margin:0;font-size:16px;font-weight:600;color:#eceff4;}
       p{margin:0;font-size:12.5px;line-height:1.55;}
-    </style></head><body><div class="box"><h2>Empty Workspace</h2><p>${emptyMsg}</p></div></body></html>`;
+      .chips{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:4px;}
+    </style></head><body><div class="box">
+      <h2>Multi-Language Project (${fileCount} ${fileCount === 1 ? 'file' : 'files'})</h2>
+      <p>Switch to the <strong>Code</strong> tab to inspect source files, or open the <strong>Terminal</strong> tab to compile &amp; run on your PC. When a dev server starts, Live Preview connects automatically!</p>
+      <div class="chips">${fileListHtml}</div>
+    </div></body></html>`;
   }
 
   let html = filesMap[htmlKey];
 
   const lookupFile = (ref) => {
-    const clean = ref.replace(/^\.?\//, '').split('?')[0].split('#')[0];
-    return clean in filesMap ? filesMap[clean] : null;
+    const clean = String(ref || '').replace(/^(\.\.?\/)+/, '').replace(/^\/+/, '').split('?')[0].split('#')[0];
+    if (clean in filesMap) return filesMap[clean];
+    const base = clean.split('/').pop();
+    const fallbackKey = keys.find((k) => k === clean || k.endsWith(`/${clean}`) || (base && k === base));
+    return fallbackKey ? filesMap[fallbackKey] : null;
   };
+
+  const inlinedCssKeys = new Set();
+  const inlinedJsKeys = new Set();
 
   // Inline local <link rel="stylesheet" href="...">
   html = html.replace(
@@ -66,19 +89,37 @@ export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
     (match, href) => {
       if (/^https?:\/\//i.test(href)) return match;
       const css = lookupFile(href);
-      return css !== null ? `<style data-source="${href}">\n${css}\n</style>` : match;
+      if (css !== null) {
+        inlinedCssKeys.add(href.split('/').pop());
+        return `<style data-source="${href}">\n${css}\n</style>`;
+      }
+      return match;
     }
   );
 
-  // Also match href before rel
   html = html.replace(
     /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*\/?>/gi,
     (match, href) => {
       if (/^https?:\/\//i.test(href)) return match;
       const css = lookupFile(href);
-      return css !== null ? `<style data-source="${href}">\n${css}\n</style>` : match;
+      if (css !== null) {
+        inlinedCssKeys.add(href.split('/').pop());
+        return `<style data-source="${href}">\n${css}\n</style>`;
+      }
+      return match;
     }
   );
+
+  // If workspace has CSS files that weren't matched by exact href, auto-inject them so UI is NEVER unstyled!
+  const extraCss = keys
+    .filter((k) => k.endsWith('.css') && !inlinedCssKeys.has(k.split('/').pop()) && !html.includes(`data-source="${k}"`))
+    .map((k) => `<style data-auto-source="${k}">\n${filesMap[k]}\n</style>`)
+    .join('\n');
+  if (extraCss) {
+    html = /<\/head>/i.test(html)
+      ? html.replace(/<\/head>/i, `${extraCss}\n</head>`)
+      : `${extraCss}\n${html}`;
+  }
 
   // Inline local <script src="..."></script>
   html = html.replace(
@@ -87,6 +128,7 @@ export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
       if (/^https?:\/\//i.test(src)) return match;
       const js = lookupFile(src);
       if (js === null) return match;
+      inlinedJsKeys.add(src.split('/').pop());
       const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
       const attrs = `${pre} ${post}`.trim();
       return `<script ${attrs} data-source="${src}">\n${safeJs}\n</script>`;
@@ -120,6 +162,7 @@ export function initPreview({ onAskFixError }) {
   const viewportBtns = document.querySelectorAll('[data-viewport]');
 
   let refreshTimer = null;
+  let activeLiveUrl = '';
 
   function renderConsole() {
     const logs = state.consoleLogs;
@@ -165,9 +208,23 @@ export function initPreview({ onAskFixError }) {
     renderConsole();
   }
 
+  function setLiveUrl(url = '') {
+    activeLiveUrl = String(url || '').trim();
+    refreshNow();
+  }
+
   function refreshNow() {
     const proj = getActiveProject();
     clearConsole();
+
+    if (activeLiveUrl && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(activeLiveUrl)) {
+      iframe.removeAttribute('srcdoc');
+      iframe.src = activeLiveUrl;
+      previewUrlText.textContent = `${activeLiveUrl} (Live Local Server)`;
+      return;
+    }
+
+    iframe.removeAttribute('src');
     const html = bundleWorkspaceHtml(proj?.files || {}, { includeBridge: true });
     iframe.srcdoc = html;
     const slug = (proj?.name || 'empty').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
@@ -197,6 +254,10 @@ export function initPreview({ onAskFixError }) {
   btnReload.addEventListener('click', refreshNow);
 
   btnOpenExternal.addEventListener('click', () => {
+    if (activeLiveUrl) {
+      window.open(activeLiveUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const proj = getActiveProject();
     const html = bundleWorkspaceHtml(proj?.files || {}, { includeBridge: false });
     const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
@@ -224,5 +285,5 @@ export function initPreview({ onAskFixError }) {
   renderConsole();
   refreshNow();
 
-  return { refreshNow, scheduleRefresh, clearConsole };
+  return { refreshNow, scheduleRefresh, clearConsole, setLiveUrl };
 }

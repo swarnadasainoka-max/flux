@@ -1,7 +1,8 @@
 /**
- * Frontend client for the Flux Local PC Bridge (http://127.0.0.1:4789).
- * Supports native Windows FluxPCBridge.exe (zero dependencies, 1-click auto-pair via ?pc_pair=...)
- * as well as the Node.js cross-platform bridge script.
+ * Unified PC & Native Desktop App Bridge client.
+ * - When running inside the standalone FLUX AI Desktop App (FluxAI.exe), automatically
+ *   uses same-origin /api/pc/* (zero CORS, zero pairing tokens, native Windows Folder Picker!).
+ * - When running on the web (https://flux-ai-ide.vercel.app), falls back to 127.0.0.1:4789.
  */
 
 import { emit } from './state.js';
@@ -40,6 +41,7 @@ function loadPcConfig() {
 
 export const pcBridgeState = {
   config: loadPcConfig(),
+  isDesktopApp: false,
   connected: false,
   info: null,
   terminalHistory: []
@@ -55,11 +57,6 @@ export function savePcConfig(patch = {}) {
   emit('pc:change', pcBridgeState);
 }
 
-/**
- * When FluxPCBridge.exe launches on Windows, it opens
- * https://flux-ai-ide.vercel.app/?pc_pair=<TOKEN> automatically.
- * Capture & persist that token once and clean the URL bar immediately!
- */
 export function captureAutoPairFromUrl() {
   try {
     const url = new URL(window.location.href);
@@ -76,7 +73,6 @@ export function captureAutoPairFromUrl() {
   return false;
 }
 
-// Keep already-open tabs synced automatically when FluxPCBridge.exe pairs in another tab
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_PC_KEY && e.newValue) {
@@ -94,6 +90,17 @@ if (typeof window !== 'undefined') {
 }
 
 async function pcFetch(endpoint, method = 'GET', body = null) {
+  if (pcBridgeState.isDesktopApp) {
+    const headers = {};
+    if (body !== null) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`/api/pc${endpoint}`, {
+      method,
+      headers,
+      body: body !== null ? JSON.stringify(body) : undefined
+    });
+    return res.json();
+  }
+
   const { url, token } = pcBridgeState.config;
   const headers = { Authorization: `Bearer ${token}` };
   if (body !== null) headers['Content-Type'] = 'application/json';
@@ -107,6 +114,25 @@ async function pcFetch(endpoint, method = 'GET', body = null) {
 }
 
 export async function pingPcBridge() {
+  // 1. First check if we are running inside the standalone FLUX AI Desktop App (same-origin /api/pc/ping)
+  try {
+    const nativeRes = await fetch('/api/pc/ping', { method: 'GET' });
+    if (nativeRes.ok) {
+      const data = await nativeRes.json();
+      if (data?.ok) {
+        pcBridgeState.isDesktopApp = true;
+        pcBridgeState.connected = true;
+        pcBridgeState.info = data;
+        emit('pc:change', pcBridgeState);
+        return { ok: true, info: data, desktop: true };
+      }
+    }
+  } catch {
+    // Not running inside standalone desktop app; try external bridge below
+  }
+
+  // 2. Fallback: External Local PC Bridge on 127.0.0.1:4789
+  pcBridgeState.isDesktopApp = false;
   try {
     const data = await pcFetch('/ping', 'GET');
     if (data?.ok) {
@@ -123,8 +149,12 @@ export async function pingPcBridge() {
     pcBridgeState.connected = false;
     pcBridgeState.info = null;
     emit('pc:change', pcBridgeState);
-    return { ok: false, error: 'Local PC Bridge is not running on 127.0.0.1:4789' };
+    return { ok: false, error: 'Install & open FluxAI.exe Desktop App for instant native PC control.' };
   }
+}
+
+export async function pcPickFolder() {
+  return pcFetch('/pick-folder', 'POST', {});
 }
 
 export async function pcExec(command, cwd = '', opts = {}) {
@@ -145,6 +175,24 @@ export async function pcExec(command, cwd = '', opts = {}) {
   if (pcBridgeState.terminalHistory.length > 60) {
     pcBridgeState.terminalHistory.shift();
   }
+  emit('pc:terminal', pcBridgeState.terminalHistory);
+  return res;
+}
+
+export async function pcStartServer(command, cwd = '', port = 0) {
+  const res = await pcFetch('/start-server', 'POST', {
+    command,
+    cwd: cwd || pcBridgeState.config.defaultCwd || '',
+    port: Number(port) || 0
+  });
+  pcBridgeState.terminalHistory.push({
+    time: Date.now(),
+    command: `[server] ${command}`,
+    cwd: res.cwd || cwd,
+    stdout: res.ok ? `Started background server (PID ${res.pid || 'ok'})${res.url ? ` at ${res.url}` : ''}` : '',
+    stderr: res.ok ? '' : (res.error || 'Failed to start server'),
+    exitCode: res.ok ? 0 : 1
+  });
   emit('pc:terminal', pcBridgeState.terminalHistory);
   return res;
 }
@@ -203,37 +251,11 @@ export function pcToggleStartup(enable = true) {
   return pcFetch('/startup', 'POST', { enable: Boolean(enable) });
 }
 
-/**
- * Trigger direct download of the standalone native Windows x64 executable (FluxPCBridge.exe).
- * Zero dependencies required — no Node.js or Python needed on the user's PC!
- */
-export function downloadWindowsExe() {
-  const a = document.createElement('a');
-  a.href = '/downloads/FluxPCBridge.exe';
-  a.download = 'FluxPCBridge.exe';
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => a.remove(), 250);
-}
-
-/**
- * Fallback 1-click Windows .bat launcher (for users who prefer the Node.js script).
- */
 export function downloadWindowsLauncher() {
   const origin = window.location.origin;
   const token = pcBridgeState.config.token;
   const bat = `@echo off
 title FLUX AI - Local PC Bridge
-echo ======================================================
-echo   FLUX AI Local PC Bridge (One-Time Authorization)
-echo ======================================================
-echo.
-where node >nul 2>nul
-if %errorlevel% neq 0 (
-  echo [ERROR] Node.js is required for the .bat script. Download FluxPCBridge.exe instead!
-  pause
-  exit /b 1
-)
 set FLUX_DIR=%USERPROFILE%\\.flux-ai
 if not exist "%FLUX_DIR%" mkdir "%FLUX_DIR%"
 curl -fsSL "${origin}/downloads/flux-pc-bridge.mjs" -o "%FLUX_DIR%\\flux-pc-bridge.mjs"
@@ -244,9 +266,6 @@ pause
   triggerDownload(new Blob([bat], { type: 'text/plain; charset=utf-8' }), 'start-flux-pc.bat');
 }
 
-/**
- * 1-click macOS / Linux launcher (.sh).
- */
 export function downloadUnixLauncher() {
   const origin = window.location.origin;
   const token = pcBridgeState.config.token;

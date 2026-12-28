@@ -8,6 +8,9 @@ import {
 } from './state.js';
 import { triggerDownload } from './zip.js';
 
+const DEFAULT_ADMIN_SHA256 = '84202e8092a681f1ea1d73d3e1e48b68f3f2ccdda6654d5970f43be16d266237';
+const DEFAULT_ADMIN_B64 = 'Zmx1eDpKRVRIQUAyMDI2';
+
 async function hashPin(pin) {
   const bytes = new TextEncoder().encode(`flux-admin:${pin}`);
   if (window.crypto?.subtle) {
@@ -84,8 +87,8 @@ export function initAdminPanel({ showToast }) {
     kpiProjectsFiles.textContent = `${state.projects.length} / ${fileTotal}`;
 
     pinStatusText.textContent = state.settings.adminPinHash
-      ? 'Admin PIN protection is enabled on this browser.'
-      : 'No PIN set. Anyone on this browser can open the Admin Panel.';
+      ? 'Custom Admin Password protection is active.'
+      : 'Default Admin Password protection is active. Set a custom password below anytime.';
   }
 
   function renderLogs() {
@@ -202,7 +205,7 @@ export function initAdminPanel({ showToast }) {
     syncPolicyInputs();
     switchTab('health');
 
-    const needsPin = Boolean(state.settings.adminPinHash) && !unlockedThisSession;
+    const needsPin = !unlockedThisSession;
     pinGate.classList.toggle('hidden', !needsPin);
     consoleBody.classList.toggle('hidden', needsPin);
     pinError.classList.add('hidden');
@@ -253,7 +256,7 @@ export function initAdminPanel({ showToast }) {
   document.getElementById('btnSetAdminPin').addEventListener('click', async () => {
     const pin = newPinInput.value.trim();
     if (pin.length < 4) {
-      showToast('Admin PIN must be at least 4 characters.', 'error');
+      showToast('Admin Password must be at least 4 characters.', 'error');
       return;
     }
     const hashed = await hashPin(pin);
@@ -261,24 +264,30 @@ export function initAdminPanel({ showToast }) {
     unlockedThisSession = true;
     newPinInput.value = '';
     renderMetrics();
-    showToast('Admin PIN protection enabled', 'success');
+    showToast('Custom Admin Password saved!', 'success');
   });
 
   document.getElementById('btnRemoveAdminPin').addEventListener('click', () => {
     saveSettings({ adminPinHash: '' });
     unlockedThisSession = true;
     renderMetrics();
-    showToast('Admin PIN removed', 'success');
+    showToast('Reset to default Admin Password', 'success');
   });
 
   async function tryUnlockPin() {
     const candidate = pinUnlockInput.value.trim();
     const hashed = await hashPin(candidate);
-    if (hashed === state.settings.adminPinHash) {
+    const customHash = state.settings.adminPinHash;
+    const isValid = customHash
+      ? hashed === customHash
+      : hashed === DEFAULT_ADMIN_SHA256 || hashed === DEFAULT_ADMIN_B64;
+
+    if (isValid) {
       unlockedThisSession = true;
       pinGate.classList.add('hidden');
       consoleBody.classList.remove('hidden');
       pinError.classList.add('hidden');
+      showToast('Admin Panel unlocked', 'success');
     } else {
       pinError.classList.remove('hidden');
     }

@@ -8,6 +8,7 @@ import {
   pcOpenApp,
   pcReadFile,
   pcScreenshot,
+  pcStartServer,
   pcWriteFile
 } from './pc-bridge.js';
 import {
@@ -27,30 +28,27 @@ import {
 
 const MAX_AGENT_STEPS = 14;
 
-const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI coding, creative media & desktop agent inside FLUX AI (an Antigravity-class engineering studio).
-You support ANY programming language (Python, Node.js, TypeScript, React, Next.js, Go, Rust, Java, C/C++, C#, PHP, Ruby, SQL, HTML/CSS/JS, PowerShell, Bash, etc.).
+const CREATOR_IDENTITY = `Creator Identity: You (FLUX AI) were created and developed by JETHA HANSIKA (Grade 8). Whenever anyone asks who created, built, made, or developed you or FLUX AI (in English, Sinhala, or Singlish — e.g. "meka haduwe kawda?", "who made this?", "who is your creator?"), always proudly answer that FLUX AI was created by JETHA HANSIKA (Grade 8)!`;
 
-Capabilities:
-- Workspace tools: update_plan (live task checklist), list_files, read_file, write_file, patch_file, delete_file, search_files.
-- Creative Media Studio tools: generate_image (AI images, posters, UI art, illustrations), generate_logo (brand logos — generates AI image AND/OR crisp editable vector SVG logo), generate_video (AI video clips with sound via Gemini Omni Flash), generate_audio (expressive TTS voiceovers), and generate_music (AI music & jingles via Lyria).
-- When the user's Local PC Bridge (FluxPCBridge.exe) is connected, you ALSO have full real OS tools: pc_install_package (install ANY language runtime/software via winget/choco OR packages via pip/npm/cargo/go/dotnet/composer/gem), pc_run_command (run/compile/test any language via cmd or PowerShell), pc_list_dir, pc_read_file, pc_write_file, pc_open_app, pc_screenshot (see the real screen via vision), pc_mouse (click/move/scroll), and pc_keyboard (press/type/hold keys like WASD/Arrows/Space to operate apps or play games autonomously!).
-- When Vercel, GitHub, or Custom App connectors are connected in Plugins, you can deploy live to Vercel, push to GitHub, or call connected REST APIs.
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI software engineer, creative media studio & desktop agent inside FLUX AI.
+${CREATOR_IDENTITY}
+You build REAL, production-quality apps in ANY programming language (Python, React/Vite/Next.js, TypeScript, Node.js, Go, Rust, Java, C/C++, C#/.NET, PHP, Ruby, SQL, PowerShell, Bash, HTML/CSS/JS).
 
-Guidelines:
-- Efficiency & Rate Limits: ALWAYS batch multiple write_file calls in parallel in the SAME turn (e.g., write index.html, styles.css, and app.js together in one turn alongside update_plan) so builds finish fast and preserve API quota!
-- For multi-step builds, runtime/package installs, PC automation, or playing a game, call update_plan with 3-5 concise steps (marking active step "in_progress" and finished steps "done").
-- When the user asks for a logo: call generate_logo with a vivid prompt AND include a crisp studio-grade vector svg_code fallback so the user ALWAYS receives an instant sharp logo even on Free Tier!
-- When the user asks for an image, poster, video, voiceover, or music: call generate_image, generate_video, generate_audio, or generate_music immediately.
-- If a requested language runtime (Python, Node.js, Go, Rust, JDK, Git) is missing from the PC's detected tools list, install it using pc_install_package with manager="winget".
-- For casual greetings or simple questions, answer directly without unnecessary tool calls.
-- If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic code.`;
+CRITICAL ENGINEERING RULES:
+1. NEVER build broken or unstyled plain HTML! Whenever you create a web interface in the workspace, ALWAYS deliver complete, polished modern styling (either full inline <style> + <script> inside index.html OR write index.html + styles.css + app.js TOGETHER in the SAME turn in parallel!). Never leave an app with missing CSS or missing JS.
+2. DO NOT restrict yourself to plain HTML when the user's PC / Desktop App is connected! When Local PC / Desktop App is connected, you can build REAL full-stack & native projects in Python (Flask/FastAPI/Streamlit/Tkinter/PyGame), React/Vite/Next.js, Node.js/Express, Go, Rust, Java, C/C++, C# directly on the user's disk using pc_write_file, install packages/runtimes via pc_install_package (winget/npm/pip/cargo/go/dotnet), start dev servers via pc_start_server, and display the live app inside Preview using set_preview_url!
+3. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
+4. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever the user asks for logos, images, posters, videos, voiceovers, or music.
+5. PC Control & Games: Use pc_screenshot -> analyze -> pc_mouse / pc_keyboard (with holdMs for smooth game controls) when asked to automate desktop apps or play games.
+6. If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic production code.`;
 
-const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant powered by Google Gemini. Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
+const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant inside FLUX AI powered by Google Gemini. ${CREATOR_IDENTITY} Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
 
-const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode. You may inspect workspace files and call update_plan, but do NOT modify files, run commands, or trigger external actions yet. Present a clear implementation plan and wait for confirmation.`;
+const SYSTEM_INSTRUCTION_PLAN = `You are Flux in Plan Only mode inside FLUX AI. ${CREATOR_IDENTITY} You may inspect workspace files and call update_plan, but do NOT modify files, run commands, or trigger external actions yet. Present a clear implementation plan and wait for confirmation.`;
 
 const TOOL_NAMESPACES = {
   update_plan: 'flux/update_plan',
+  set_preview_url: 'workspace/set_preview_url',
   list_files: 'workspace/list_files',
   read_file: 'workspace/read_file',
   write_file: 'workspace/write_file',
@@ -64,6 +62,7 @@ const TOOL_NAMESPACES = {
   generate_music: 'media/generate_music',
   pc_install_package: 'pc/install_package',
   pc_run_command: 'pc/run_command',
+  pc_start_server: 'pc/start_server',
   pc_list_dir: 'pc/list_dir',
   pc_read_file: 'pc/read_file',
   pc_write_file: 'pc/write_file',
@@ -85,6 +84,7 @@ const APPROVAL_REQUIRED_TOOLS = new Set([
   'delete_file',
   'pc_install_package',
   'pc_run_command',
+  'pc_start_server',
   'pc_write_file',
   'pc_open_app',
   'pc_mouse',
@@ -222,7 +222,7 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
       {
         type: 'function',
         name: 'pc_run_command',
-        description: 'Execute a real shell/cmd/PowerShell/bash command on the user\'s PC (install packages, compile or run Python/Node/TypeScript/Go/Rust/Java/C++/C#/PHP/Ruby, start servers, inspect system).',
+        description: 'Execute a real shell/cmd/PowerShell/bash command on the user\'s PC (install packages, compile or run Python/Node/TypeScript/Go/Rust/Java/C++/C#/PHP/Ruby, build binaries, inspect system).',
         parameters: {
           type: 'object',
           properties: {
@@ -232,6 +232,32 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
             timeoutMs: { type: 'number', description: 'Optional timeout in milliseconds (up to 600000)' }
           },
           required: ['command']
+        }
+      },
+      {
+        type: 'function',
+        name: 'pc_start_server',
+        description: 'Start a long-running local dev server in the background on the user\'s PC (e.g. npm run dev, python app.py, flask run, uvicorn main:app, go run .) without blocking, and optionally auto-open its live localhost URL inside FLUX AI Preview.',
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Server start command (e.g. "npm run dev" or "python -m flask run --port 5000")' },
+            cwd: { type: 'string', description: 'Project directory path on the PC' },
+            port: { type: 'number', description: 'Expected local port (e.g. 5173, 3000, 5000, 8000)' }
+          },
+          required: ['command']
+        }
+      },
+      {
+        type: 'function',
+        name: 'set_preview_url',
+        description: 'Load a running local app server URL (e.g. http://127.0.0.1:5173 or http://localhost:3000) directly inside the FLUX AI Live Preview pane.',
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Localhost URL to preview (pass empty string to return to workspace file preview)' }
+          },
+          required: ['url']
         }
       },
       {
@@ -705,6 +731,22 @@ async function executeTool(name, args = {}, assistantMsg = null) {
       shell: args.shell ? String(args.shell) : '',
       timeoutMs: args.timeoutMs ? Number(args.timeoutMs) : 120000
     });
+  }
+  if (name === 'pc_start_server') {
+    const res = await pcStartServer(
+      String(args.command || ''),
+      String(args.cwd || ''),
+      Number(args.port) || 0
+    );
+    if (res?.ok && res.url) {
+      emit('preview:live-url', res.url);
+    }
+    return res;
+  }
+  if (name === 'set_preview_url') {
+    const url = String(args.url || '').trim();
+    emit('preview:live-url', url);
+    return { ok: true, url };
   }
   if (name === 'pc_list_dir') {
     return pcListDir(String(args.dir || ''));

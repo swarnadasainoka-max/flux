@@ -724,16 +724,16 @@
         </button>
       </div>
 
-      <!-- Optional PIN Lock Screen -->
+      <!-- Admin Password Lock Screen (Enabled by default) -->
       <div id="adminPinGate" class="admin-pin-gate hidden">
         <div class="admin-pin-box">
           <h3>Admin Panel Locked</h3>
-          <p>Enter your Admin PIN to access Flux system controls.</p>
+          <p>Enter your Admin Password to access FLUX AI system controls.</p>
           <div class="input-with-action">
-            <input id="adminPinUnlockInput" type="password" class="text-input" placeholder="Enter Admin PIN" autocomplete="off" />
+            <input id="adminPinUnlockInput" type="password" class="text-input" placeholder="Enter Admin Password" autocomplete="off" />
             <button id="btnAdminPinUnlock" type="button" class="btn btn-primary btn-sm">Unlock</button>
           </div>
-          <div id="adminPinError" class="connection-result err hidden">Incorrect PIN.</div>
+          <div id="adminPinError" class="connection-result err hidden">Incorrect password.</div>
         </div>
       </div>
 
@@ -837,13 +837,13 @@
           <section id="adminPanel-security" class="admin-panel hidden">
             <div class="feature-card">
               <div class="feature-card-info">
-                <span class="feature-card-title">Admin Panel PIN Lock</span>
-                <span id="adminPinStatusText" class="feature-card-desc">No PIN set. Anyone on this browser can open the Admin Panel.</span>
+                <span class="feature-card-title">Admin Panel Password Lock</span>
+                <span id="adminPinStatusText" class="feature-card-desc">Default Admin Password protection is active. Set a custom password below anytime.</span>
               </div>
               <div class="input-with-action">
-                <input id="adminNewPinInput" type="password" class="text-input pin-input-sm" placeholder="4+ char PIN" autocomplete="off" />
-                <button id="btnSetAdminPin" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
-                <button id="btnRemoveAdminPin" type="button" class="btn btn-ghost btn-sm">Remove</button>
+                <input id="adminNewPinInput" type="password" class="text-input pin-input-sm" placeholder="New password (4+)" autocomplete="off" />
+                <button id="btnSetAdminPin" type="button" class="btn btn-secondary btn-sm">Change Password</button>
+                <button id="btnRemoveAdminPin" type="button" class="btn btn-ghost btn-sm">Reset Default</button>
               </div>
             </div>
 
@@ -867,19 +867,19 @@
       </div>
 
       <div class="modal-footer">
-        <span class="field-help">Flux AI Control Plane · v2.1</span>
+        <span class="field-help">FLUX AI Control Plane · Created by JETHA HANSIKA (Grade 8)</span>
         <button type="button" class="btn btn-primary btn-sm" data-close-modal="adminModal">Close</button>
       </div>
     </div>
   </div>
 
-  <!-- Local PC Bridge Modal (One-Time Setup for Shell, Any Language, PC Control & Games) -->
+  <!-- FLUX AI Desktop App & Local PC Engine Modal -->
   <div id="pcBridgeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pcBridgeTitle">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <h2 id="pcBridgeTitle" class="modal-title">Connect Local PC Bridge</h2>
-          <p class="modal-subtitle">Grant access once so Flux can run any language, install packages, control your PC, and play games autonomously.</p>
+          <h2 id="pcBridgeTitle" class="modal-title">FLUX AI Desktop App &amp; Local PC Engine</h2>
+          <p class="modal-subtitle">Install the standalone Windows app (opens directly as its own app window — no browser!) with built-in multi-language coding, package installs, PC control &amp; games.</p>
         </div>
         <button class="chrome-icon-btn" data-close-modal="pcBridgeModal" aria-label="Close">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
@@ -891,37 +891,37 @@
           <div class="pc-status-banner-left">
             <span id="pcModalDot" class="pc-status-dot" style="margin-left:0;"></span>
             <strong id="pcModalStatusTitle">Not Connected</strong>
-            <span id="pcModalStatusSub" class="field-help" style="margin:0;">Download &amp; double-click FluxPCBridge.exe once — no Node.js required.</span>
+            <span id="pcModalStatusSub" class="field-help" style="margin:0;">Install &amp; open FluxAI.exe for instant standalone Desktop App mode.</span>
           </div>
           <button id="btnPcCheckNow" type="button" class="btn btn-secondary btn-xs">Check Connection</button>
         </div>
 
         <div id="pcDetectedToolsRow" class="pc-cap-pills">
-          <span class="pc-cap-pill">Python / Node / Go / Rust / Java / C++</span>
+          <span class="pc-cap-pill">Standalone Windows App (No Browser)</span>
+          <span class="pc-cap-pill">Python / React / Node / Go / Rust / Java / C++</span>
           <span class="pc-cap-pill">winget / npm / pip / cargo install</span>
-          <span class="pc-cap-pill">Real Shell &amp; OS Files</span>
-          <span class="pc-cap-pill">Vision Screen Capture</span>
-          <span class="pc-cap-pill">Mouse &amp; Keyboard Game Play</span>
+          <span class="pc-cap-pill">Live Server Preview &amp; Native Folder Picker</span>
+          <span class="pc-cap-pill">Vision Screen Capture &amp; Game Control</span>
         </div>
 
         <div class="field-group">
-          <label class="field-label">Step 1 · Download Native Windows App (Standalone .exe — No Prerequisites)</label>
+          <label class="field-label">Recommended · Standalone FLUX AI Desktop App for Windows (.exe)</label>
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <a id="btnDownloadWinExe" href="/downloads/FluxPCBridge.exe" download="FluxPCBridge.exe" class="btn btn-primary btn-sm" style="text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
-              <span>⬇ Download FluxPCBridge.exe (Windows 64-bit · 6 MB)</span>
+            <a id="btnDownloadDesktopExe" href="/downloads/FluxAI.exe" download="FluxAI.exe" class="btn btn-primary btn-sm" style="text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
+              <span>⬇ Download FLUX AI Desktop App (FluxAI.exe · Windows 64-bit)</span>
             </a>
             <div class="pc-download-grid">
-              <button id="btnDownloadWinBridge" type="button" class="btn btn-secondary btn-sm">Windows Script (.bat)</button>
+              <a id="btnDownloadWinExe" href="/downloads/FluxPCBridge.exe" download="FluxPCBridge.exe" class="btn btn-secondary btn-sm" style="text-align:center;text-decoration:none;">PC Bridge Only (.exe)</a>
               <button id="btnDownloadUnixBridge" type="button" class="btn btn-secondary btn-sm">Mac / Linux (.sh)</button>
             </div>
           </div>
-          <p class="field-help">Just double-click <code>FluxPCBridge.exe</code> once — it automatically opens FLUX AI &amp; pairs itself in 1 second! No Node.js or manual setup needed.</p>
+          <p class="field-help">Double-click <code>FluxAI.exe</code> once to install FLUX AI onto your Desktop &amp; Start Menu and open it directly in its own native app window — zero browser tabs, zero pairing tokens, zero Node.js required!</p>
         </div>
 
         <div id="pcStartupRow" class="feature-card hidden" style="padding:9px 12px;">
           <div class="feature-card-info">
             <span class="feature-card-title">Auto-Start with Windows</span>
-            <span class="feature-card-desc">Start FluxPCBridge silently whenever Windows boots so you never need to open it again.</span>
+            <span class="feature-card-desc">Keep FLUX AI PC Engine ready automatically when Windows boots.</span>
           </div>
           <div style="display:flex;gap:6px;">
             <button id="btnEnablePcStartup" type="button" class="btn btn-secondary btn-xs">Enable</button>
@@ -930,20 +930,19 @@
         </div>
 
         <div class="field-group">
-          <label for="pcDefaultCwdInput" class="field-label">Default PC Working Directory (Optional)</label>
+          <label for="pcDefaultCwdInput" class="field-label">Default PC Projects Folder</label>
           <div class="input-with-action">
-            <input id="pcDefaultCwdInput" type="text" class="text-input" placeholder="e.g. C:\Users\JETHA\FluxProjects or /home/user/projects" autocomplete="off" spellcheck="false" />
+            <input id="pcDefaultCwdInput" type="text" class="text-input" placeholder="e.g. C:\Users\JETHA\FluxProjects" autocomplete="off" spellcheck="false" />
             <button id="btnSavePcConfig" type="button" class="btn btn-secondary btn-sm">Save</button>
           </div>
         </div>
 
-        <div class="field-group">
-          <label for="pcTokenInput" class="field-label">One-Time Pairing Token (Auto-filled when FluxPCBridge.exe runs)</label>
+        <div id="pcManualTokenGroup" class="field-group">
+          <label for="pcTokenInput" class="field-label">Browser Bridge Pairing Token (Not needed inside FluxAI.exe)</label>
           <div class="input-with-action">
             <input id="pcTokenInput" type="text" class="text-input" autocomplete="off" spellcheck="false" />
             <button id="btnCopyPcCmd" type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;flex-shrink:0;">Copy Command</button>
           </div>
-          <p class="field-help">Runs locally on <code>127.0.0.1:4789</code> only. Raw Node script also available: <a href="/downloads/flux-pc-bridge.mjs" download="flux-pc-bridge.mjs">flux-pc-bridge.mjs</a>.</p>
         </div>
       </div>
 

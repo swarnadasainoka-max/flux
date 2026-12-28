@@ -6,7 +6,7 @@
  *    and Safari NEVER hit a dead-end "unsupported browser" error!
  */
 
-import { pcBridgeState, pcListDir, pcReadFile, pcWriteFile } from './pc-bridge.js';
+import { pcBridgeState, pcListDir, pcPickFolder, pcReadFile, pcWriteFile } from './pc-bridge.js';
 
 const TEXT_EXTENSIONS = new Set([
   'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
@@ -136,14 +136,21 @@ function pickFolderViaInputElement() {
 }
 
 async function pickFolderViaPcBridge() {
-  const suggested = pcBridgeState.config.defaultCwd || pcBridgeState.info?.cwd || '';
-  const chosen = window.prompt(
-    'Enter the full folder path on your PC (FluxPCBridge.exe will read & live-save directly there):',
-    suggested
-  );
-  if (!chosen || !chosen.trim()) return null;
+  let cleanDir = '';
+  if (pcBridgeState.isDesktopApp) {
+    const picked = await pcPickFolder();
+    if (!picked?.ok || !picked.path) return null;
+    cleanDir = String(picked.path).trim();
+  } else {
+    const suggested = pcBridgeState.config.defaultCwd || pcBridgeState.info?.cwd || '';
+    const chosen = window.prompt(
+      'Enter the full folder path on your PC (FluxPCBridge.exe will read & live-save directly there):',
+      suggested
+    );
+    if (!chosen || !chosen.trim()) return null;
+    cleanDir = chosen.trim();
+  }
 
-  const cleanDir = chosen.trim();
   const listed = await pcListDir(cleanDir);
   const filesMap = {};
   if (listed?.ok && Array.isArray(listed.entries)) {
@@ -171,10 +178,15 @@ async function pickFolderViaPcBridge() {
 }
 
 /**
- * Prompts the user to select a local folder using the best available method
- * for their browser (Native API -> PC Bridge -> Universal webkitdirectory picker).
+ * Prompts the user to select a local folder using the best available method:
+ * Desktop App Native Windows Dialog -> Browser Native FS -> PC Bridge -> Universal webkitdirectory.
  */
 export async function pickLocalFolder() {
+  // 0. Native Windows Explorer Folder Picker inside standalone FluxAI.exe Desktop App
+  if (pcBridgeState.isDesktopApp) {
+    return pickFolderViaPcBridge();
+  }
+
   // 1. Native File System Access API (Chrome / Edge / Brave with flag)
   if (supportsNativeDirectoryPicker()) {
     let dirHandle;
