@@ -8,6 +8,38 @@ const STORAGE_AUTOMATIONS_KEY = 'flux_automations_v2';
 const STORAGE_LOGS_KEY = 'flux_request_logs_v2';
 const STORAGE_INTEGRATIONS_KEY = 'flux_integrations_v2';
 const STORAGE_LINKS_KEY = 'flux_links_v2';
+const STORAGE_SKILLS_KEY = 'flux_skills_v1';
+const STORAGE_RULES_KEY = 'flux_rules_v1';
+const STORAGE_MCP_KEY = 'flux_mcp_v1';
+const STORAGE_ARTIFACTS_KEY = 'flux_artifacts_v1';
+const STORAGE_SSH_KEY = 'flux_ssh_v1';
+
+const DEFAULT_SKILLS = [
+  {
+    id: 'skill_web_fullstack',
+    name: 'Full-Stack Web (React / Next.js / Tailwind / SEO)',
+    enabled: true,
+    instructions: 'Deliver responsive mobile-first layouts, semantic HTML5, SEO meta tags, fast load performance, and polished Tailwind/CSS styling.'
+  },
+  {
+    id: 'skill_mobile_flutter',
+    name: 'Android & iOS Mobile (Flutter / React Native / Kotlin)',
+    enabled: true,
+    instructions: 'When asked for Android/iOS mobile apps, produce clean Flutter (Dart), React Native, or Kotlin code plus an interactive mobile simulator preview.'
+  },
+  {
+    id: 'skill_firebase_backend',
+    name: 'Backend, SQL, Firebase Auth & Firestore Security',
+    enabled: true,
+    instructions: 'Follow least-privilege Firestore Security Rules, validate inputs on REST APIs (Node.js/Express/Python FastAPI), and never expose secrets client-side.'
+  },
+  {
+    id: 'skill_auto_debugger',
+    name: 'Auto Debugger, QA & Browser Verification',
+    enabled: true,
+    instructions: 'Proactively check for runtime bugs, console errors, and broken UI states; use run_code, run_tests, and browser_automate to verify fixes.'
+  }
+];
 
 const listeners = new Map();
 
@@ -50,6 +82,8 @@ function createProjectFromTemplate(templateId = 'empty', customName = 'FLUX AI',
     name: customName?.trim() || tpl.name,
     icon,
     branch: 'main',
+    worktrees: { main: { files: { ...files }, updatedAt: Date.now() } },
+    commits: [{ id: 'init', branch: 'main', message: 'Initial snapshot', files: { ...files }, time: Date.now() }],
     localFolderName: '',
     files,
     openTabs: firstFile ? [firstFile] : [],
@@ -102,7 +136,10 @@ function loadSettings() {
     customSystemPrompt: '',
     maxAgentSteps: 10,
     adminPinHash: '',
-    googleClientId: ''
+    googleClientId: '',
+    restrictedMode: false,
+    terminalSandbox: true,
+    sensitiveApproval: false
   };
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
@@ -220,6 +257,25 @@ function loadLinks() {
   }
 }
 
+function loadJsonArray(key, fallback = []) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadCustomRules() {
+  try {
+    return localStorage.getItem(STORAGE_RULES_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export const state = {
   projects: loadProjects(),
   activeProjectId: null,
@@ -229,6 +285,12 @@ export const state = {
   requestLogs: loadRequestLogs(),
   integrations: loadIntegrations(),
   links: loadLinks(),
+  skills: loadJsonArray(STORAGE_SKILLS_KEY, DEFAULT_SKILLS),
+  customRules: loadCustomRules(),
+  mcpServers: loadJsonArray(STORAGE_MCP_KEY, []),
+  artifacts: loadJsonArray(STORAGE_ARTIFACTS_KEY, []),
+  sshProfiles: loadJsonArray(STORAGE_SSH_KEY, []),
+  subAgents: [],
   sessionAllowedTools: new Set(),
   pendingApproval: null,
   hasServerKey: false,
@@ -241,6 +303,207 @@ export const state = {
   navHistory: [],
   navIndex: -1
 };
+
+export function saveSkills() {
+  try { localStorage.setItem(STORAGE_SKILLS_KEY, JSON.stringify(state.skills)); } catch {}
+  emit('skills:change', state.skills);
+}
+
+export function addSkill(name, instructions) {
+  const item = {
+    id: `skill_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    name: String(name || '').trim(),
+    instructions: String(instructions || '').trim(),
+    enabled: true
+  };
+  if (!item.name || !item.instructions) return null;
+  state.skills.unshift(item);
+  saveSkills();
+  return item;
+}
+
+export function toggleSkill(id, enabled) {
+  const s = state.skills.find((x) => x.id === id);
+  if (!s) return;
+  s.enabled = Boolean(enabled);
+  saveSkills();
+}
+
+export function deleteSkill(id) {
+  state.skills = state.skills.filter((x) => x.id !== id);
+  saveSkills();
+}
+
+export function saveCustomRules(text) {
+  state.customRules = String(text || '');
+  try { localStorage.setItem(STORAGE_RULES_KEY, state.customRules); } catch {}
+  emit('rules:change', state.customRules);
+}
+
+export function saveMcpServers() {
+  try { localStorage.setItem(STORAGE_MCP_KEY, JSON.stringify(state.mcpServers)); } catch {}
+  emit('mcp:change', state.mcpServers);
+}
+
+export function addMcpServer({ name, url, authHeader = '' }) {
+  const item = {
+    id: `mcp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    name: String(name || '').trim(),
+    url: String(url || '').trim().replace(/\/+$/, ''),
+    authHeader: String(authHeader || '').trim(),
+    enabled: true
+  };
+  if (!item.name || !item.url) return null;
+  state.mcpServers.unshift(item);
+  saveMcpServers();
+  return item;
+}
+
+export function deleteMcpServer(id) {
+  state.mcpServers = state.mcpServers.filter((x) => x.id !== id);
+  saveMcpServers();
+}
+
+export function saveArtifacts() {
+  try { localStorage.setItem(STORAGE_ARTIFACTS_KEY, JSON.stringify(state.artifacts)); } catch {}
+  emit('artifacts:change', state.artifacts);
+}
+
+export function addArtifact({ title, kind = 'report', content = '', imageUrl = '' }) {
+  const item = {
+    id: `art_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: String(title || 'Untitled Artifact').trim(),
+    kind: String(kind || 'report'),
+    content: String(content || ''),
+    imageUrl: String(imageUrl || ''),
+    createdAt: Date.now()
+  };
+  state.artifacts.unshift(item);
+  if (state.artifacts.length > 40) state.artifacts = state.artifacts.slice(0, 40);
+  saveArtifacts();
+  return item;
+}
+
+export function deleteArtifact(id) {
+  state.artifacts = state.artifacts.filter((x) => x.id !== id);
+  saveArtifacts();
+}
+
+export function saveSshProfiles() {
+  try { localStorage.setItem(STORAGE_SSH_KEY, JSON.stringify(state.sshProfiles)); } catch {}
+  emit('ssh:change', state.sshProfiles);
+}
+
+export function addSshProfile({ name, host, user = 'root', port = 22 }) {
+  const item = {
+    id: `ssh_${Date.now()}`,
+    name: String(name || host || 'Server').trim(),
+    host: String(host || '').trim(),
+    user: String(user || 'root').trim(),
+    port: Number(port) || 22
+  };
+  if (!item.host) return null;
+  state.sshProfiles.unshift(item);
+  saveSshProfiles();
+  return item;
+}
+
+export function deleteSshProfile(id) {
+  state.sshProfiles = state.sshProfiles.filter((x) => x.id !== id);
+  saveSshProfiles();
+}
+
+function ensureProjectGitState(proj) {
+  if (!proj) return;
+  if (!proj.branch) proj.branch = 'main';
+  if (!proj.worktrees || typeof proj.worktrees !== 'object') {
+    proj.worktrees = { [proj.branch]: { files: { ...(proj.files || {}) }, updatedAt: Date.now() } };
+  }
+  if (!Array.isArray(proj.commits)) {
+    proj.commits = [{ id: 'init', branch: proj.branch, message: 'Initial snapshot', files: { ...(proj.files || {}) }, time: Date.now() }];
+  }
+}
+
+export function createWorktreeBranch(branchName) {
+  const clean = String(branchName || '').trim().replace(/[^a-zA-Z0-9._/-]+/g, '-');
+  if (!clean) return { ok: false, error: 'Invalid branch name.' };
+  const proj = ensureActiveProject('Workspace');
+  ensureProjectGitState(proj);
+  proj.worktrees[proj.branch] = { files: { ...(proj.files || {}) }, updatedAt: Date.now() };
+  if (proj.worktrees[clean]) return { ok: false, error: `Worktree branch "${clean}" already exists.` };
+  proj.worktrees[clean] = { files: { ...(proj.files || {}) }, updatedAt: Date.now() };
+  proj.branch = clean;
+  saveProjects();
+  emit('project:change', proj);
+  emit('git:change', proj);
+  return { ok: true, branch: clean };
+}
+
+export function switchWorktreeBranch(branchName) {
+  const proj = getActiveProject();
+  if (!proj) return { ok: false, error: 'No active project.' };
+  ensureProjectGitState(proj);
+  if (!proj.worktrees[branchName]) return { ok: false, error: `Branch "${branchName}" not found.` };
+  proj.worktrees[proj.branch] = { files: { ...(proj.files || {}) }, updatedAt: Date.now() };
+  proj.branch = branchName;
+  proj.files = { ...(proj.worktrees[branchName].files || {}) };
+  const keys = Object.keys(proj.files);
+  proj.activeFile = keys.includes(proj.activeFile) ? proj.activeFile : keys[0] || '';
+  proj.openTabs = proj.activeFile ? [proj.activeFile] : [];
+  saveProjects();
+  emit('project:change', proj);
+  emit('files:change', { source: 'git' });
+  emit('git:change', proj);
+  return { ok: true, branch: branchName, fileCount: keys.length };
+}
+
+export function commitWorkspaceSnapshot(message = 'Update workspace') {
+  const proj = ensureActiveProject('Workspace');
+  ensureProjectGitState(proj);
+  proj.worktrees[proj.branch] = { files: { ...(proj.files || {}) }, updatedAt: Date.now() };
+  const commit = {
+    id: Math.random().toString(16).slice(2, 9),
+    branch: proj.branch,
+    message: String(message || 'Update workspace').trim(),
+    files: { ...(proj.files || {}) },
+    time: Date.now()
+  };
+  proj.commits.unshift(commit);
+  if (proj.commits.length > 40) proj.commits = proj.commits.slice(0, 40);
+  saveProjects();
+  emit('git:change', proj);
+  return commit;
+}
+
+export function getWorkspaceDiffs() {
+  const proj = getActiveProject();
+  if (!proj) return [];
+  ensureProjectGitState(proj);
+  const lastCommit = proj.commits.find((c) => c.branch === proj.branch) || proj.commits[0];
+  const baseFiles = lastCommit?.files || {};
+  const currFiles = proj.files || {};
+  const allKeys = Array.from(new Set([...Object.keys(baseFiles), ...Object.keys(currFiles)])).sort();
+  const diffs = [];
+  for (const path of allKeys) {
+    const before = baseFiles[path];
+    const after = currFiles[path];
+    if (before === undefined) {
+      diffs.push({ path, status: 'added', addedLines: String(after || '').split('\n').length, removedLines: 0 });
+    } else if (after === undefined) {
+      diffs.push({ path, status: 'deleted', addedLines: 0, removedLines: String(before || '').split('\n').length });
+    } else if (before !== after) {
+      const bLines = String(before).split('\n');
+      const aLines = String(after).split('\n');
+      diffs.push({
+        path,
+        status: 'modified',
+        addedLines: Math.max(0, aLines.length - bLines.length) + 1,
+        removedLines: Math.max(0, bLines.length - aLines.length) + 1
+      });
+    }
+  }
+  return diffs;
+}
 
 export function saveIntegrations() {
   try {

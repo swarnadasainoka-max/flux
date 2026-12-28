@@ -1,5 +1,6 @@
 import { initAdminPanel } from './admin.js';
 import { resolveToolApproval, runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
+import { initAntigravityStudio } from './antigravity-studio.js';
 import { initGoogleAuth } from './auth.js';
 import { initBuiltInBrowser } from './browser-ui.js';
 import { initChatUI } from './chat-ui.js';
@@ -432,6 +433,14 @@ function bootstrap() {
     showToast
   });
 
+  // Antigravity Studio (Multi-Agent Manager, Artifacts & Auto QA, Git Worktrees, Interactive Notebooks)
+  const studioCtrl = initAntigravityStudio({
+    showToast,
+    openModal,
+    closeModal,
+    onSendToChat: (msg) => runPromptFlow(msg)
+  });
+
   // One-Click Build .exe / Windows Desktop Package button in Code Editor
   document.getElementById('btnBuildExe')?.addEventListener('click', async () => {
     const proj = getActiveProject();
@@ -565,6 +574,15 @@ function bootstrap() {
       if (cmd === '/voice') { prefillPrompt('Generate a voiceover audio saying: '); return true; }
       if (cmd === '/music') { prefillPrompt('Compose a music track in style: '); return true; }
       if (cmd === '/pc') { openPcBridgeModal(); return true; }
+      if (cmd === '/agents') { studioCtrl.openAgentsModal(); return true; }
+      if (cmd === '/artifacts') { studioCtrl.openArtifactsModal(); return true; }
+      if (cmd === '/git') { studioCtrl.openGitModal(); return true; }
+      if (cmd === '/notebook') { studioCtrl.openNotebookModal(); return true; }
+      if (cmd === '/test') {
+        studioCtrl.openArtifactsModal();
+        document.getElementById('btnRunAutoTests')?.click();
+        return true;
+      }
       if (cmd === '/browser') { drawerCtrl.openWorkspaceTab('browser'); return true; }
       if (cmd === '/terminal') { drawerCtrl.openWorkspaceTab('terminal'); return true; }
       if (cmd === '/folder') { handlePickLocalFolder(); return true; }
@@ -706,7 +724,7 @@ function bootstrap() {
 
   document.getElementById('btnPickLocalFolder').addEventListener('click', handlePickLocalFolder);
   document.getElementById('btnComposerBranch').addEventListener('click', () => {
-    drawerCtrl.openWorkspaceTab(state.drawerOpen ? state.drawerTab : 'code');
+    studioCtrl.openGitModal();
   });
 
   // Model & Thinking Effort Dropdown
@@ -965,8 +983,15 @@ function bootstrap() {
   const pluginsHub = initPluginsHub({
     showToast,
     onOpenSettings: openSettingsModal,
-    onOpenPreview: () => drawerCtrl.openWorkspaceTab('preview'),
-    onExportZip: exportZipNow
+    onRunSshCommand: (cmd) => {
+      drawerCtrl.openWorkspaceTab('terminal');
+      const termInput = document.getElementById('pcTerminalInput');
+      if (termInput) {
+        termInput.value = cmd;
+        termInput.focus();
+      }
+      showToast(`SSH command ready in Terminal: ${cmd}`, 'info');
+    }
   });
 
   document.getElementById('btnOpenPlugins').addEventListener('click', () => {
@@ -1429,7 +1454,7 @@ function bootstrap() {
       previewCtrl.refreshNow();
       showToast('Workspace saved & preview refreshed', 'success');
     } else if (e.key === 'Escape') {
-      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'pcBridgeModal', 'searchModal', 'adminModal', 'authModal'].forEach(closeModal);
+      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'pcBridgeModal', 'searchModal', 'adminModal', 'authModal', 'agentsModal', 'artifactsModal', 'gitModal', 'notebookModal'].forEach(closeModal);
       closeAllPopovers();
     }
   });

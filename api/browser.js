@@ -89,6 +89,31 @@ function injectProxyBridge(html, finalUrl) {
 <base href="${safeBase}" target="_self" />
 <script>
 (function(){
+  var telemetry = { consoleErrors: [], networkErrors: [] };
+  var origErr = console.error;
+  console.error = function() {
+    try { telemetry.consoleErrors.push(Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 260)); } catch(e){}
+    if (origErr) return origErr.apply(console, arguments);
+  };
+  window.addEventListener('error', function(e) {
+    telemetry.consoleErrors.push((e.message || 'Script error') + (e.filename ? ' @ ' + e.filename : ''));
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    telemetry.consoleErrors.push('Unhandled Promise: ' + String(e.reason || ''));
+  });
+  if (window.fetch) {
+    var origFetch = window.fetch;
+    window.fetch = function() {
+      var target = String(arguments[0] || '');
+      return origFetch.apply(this, arguments).then(function(r) {
+        if (!r.ok) telemetry.networkErrors.push(r.status + ' ' + target.slice(0, 140));
+        return r;
+      }).catch(function(err) {
+        telemetry.networkErrors.push('FAILED ' + target.slice(0, 140) + ': ' + (err && err.message || 'network'));
+        throw err;
+      });
+    };
+  }
   try {
     window.parent && window.parent.postMessage({
       type: 'flux-browser-meta',
@@ -109,6 +134,46 @@ function injectProxyBridge(html, finalUrl) {
       }
     } catch (e) {}
   }, true);
+
+  window.addEventListener('message', function(ev) {
+    var d = ev.data;
+    if (!d || d.type !== 'flux-browser-cmd') return;
+    var res = { type: 'flux-browser-cmd-result', reqId: d.reqId, ok: false };
+    try {
+      if (d.action === 'click') {
+        var el = d.selector ? document.querySelector(d.selector) : null;
+        if (!el && d.text) {
+          var needle = String(d.text).toLowerCase();
+          var all = Array.prototype.slice.call(document.querySelectorAll('button, a, input[type="submit"], [role="button"]'));
+          el = all.find(function(n) { return (n.textContent || n.value || '').toLowerCase().includes(needle); });
+        }
+        if (el) { el.click(); res.ok = true; res.clicked = (el.textContent || el.tagName || '').trim().slice(0, 80); }
+        else { res.error = 'Element not found for click.'; }
+      } else if (d.action === 'fill') {
+        var inp = d.selector ? document.querySelector(d.selector) : null;
+        if (inp) {
+          inp.focus();
+          inp.value = String(d.value || '');
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+          res.ok = true;
+          res.filled = d.selector;
+        } else { res.error = 'Input element not found: ' + d.selector; }
+      } else if (d.action === 'inspect_dom' || d.action === 'check_errors') {
+        res.ok = true;
+        res.title = document.title;
+        res.url = ${JSON.stringify(finalUrl)};
+        res.consoleErrors = telemetry.consoleErrors.slice(-20);
+        res.networkErrors = telemetry.networkErrors.slice(-20);
+        res.buttons = Array.prototype.slice.call(document.querySelectorAll('button, [role="button"]')).slice(0, 20).map(function(b){ return (b.textContent || '').trim().slice(0, 50); }).filter(Boolean);
+        res.inputs = Array.prototype.slice.call(document.querySelectorAll('input, textarea, select')).slice(0, 15).map(function(i){ return { tag: i.tagName.toLowerCase(), id: i.id, name: i.name, type: i.type, placeholder: i.placeholder }; });
+        res.textPreview = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1200);
+      }
+    } catch (err) {
+      res.error = err && err.message || 'Automation error';
+    }
+    window.parent.postMessage(res, '*');
+  });
 })();
 </script>`;
 

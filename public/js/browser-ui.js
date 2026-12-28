@@ -158,12 +158,53 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
   const urlInput = document.getElementById('browserUrlInput');
   const iframe = document.getElementById('browserIframe');
   const loadingBar = document.getElementById('browserLoadingBar');
+  const viewportEl = document.getElementById('browserViewport');
+  const agentHud = document.getElementById('browserAgentHud');
+  const agentHudText = document.getElementById('browserAgentHudText');
+  const btnAgentStop = document.getElementById('btnBrowserAgentStop');
+  const viewportBtns = Array.from(document.querySelectorAll('[data-browser-vp]'));
 
   if (!tabsStrip || !iframe) {
-    return { openUrl() {}, getActiveUrl: () => '', newTab() {}, reload() {} };
+    return { openUrl() {}, getActiveUrl: () => '', newTab() {}, reload() {}, automate: async () => ({ ok: false }) };
   }
 
   let tabSeq = 1;
+  let automationAborted = false;
+  let hudHideTimer = null;
+  const pendingCmdResolvers = new Map();
+
+  function showAgentHud(statusText, { autoHideMs = 0 } = {}) {
+    if (!agentHud) return;
+    clearTimeout(hudHideTimer);
+    if (agentHudText) agentHudText.textContent = statusText || 'Browser Agent running...';
+    agentHud.classList.remove('hidden');
+    if (autoHideMs > 0) {
+      hudHideTimer = setTimeout(() => agentHud.classList.add('hidden'), autoHideMs);
+    }
+  }
+
+  function hideAgentHud() {
+    clearTimeout(hudHideTimer);
+    agentHud?.classList.add('hidden');
+  }
+
+  btnAgentStop?.addEventListener('click', () => {
+    automationAborted = true;
+    hideAgentHud();
+    showToast?.('Browser Agent automation stopped', 'info');
+  });
+
+  viewportBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const vp = btn.getAttribute('data-browser-vp') || 'desktop';
+      viewportBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      if (viewportEl) {
+        viewportEl.classList.remove('vp-desktop', 'vp-tablet', 'vp-mobile');
+        viewportEl.classList.add(`vp-${vp}`);
+      }
+    });
+  });
+
   const tabs = [
     {
       id: `btab_${tabSeq++}`,
@@ -264,16 +305,11 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
     }
   }
 
-  function syncActiveTabToViewport({ reload = true } = {}) {
+  function syncActiveTabToViewport() {
     const tab = getActiveTab();
     renderTabs();
     updateToolbarState();
-    if (reload) {
-      loadTabFrame(tab);
-    } else {
-      // Load tab contents when switching tabs
-      loadTabFrame(tab);
-    }
+    loadTabFrame(tab);
   }
 
   function navigateTab(tab, rawUrl, { pushHistory = true, title = '' } = {}) {
@@ -325,7 +361,7 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
     syncActiveTabToViewport();
   }
 
-  function openUrl(rawUrl, { title = '', newTab = false, mode = 'auto', focusDrawer = true } = {}) {
+  function openUrl(rawUrl, { title = '', newTab = false, mode = 'auto', focusDrawer = true, agentStatus = '' } = {}) {
     const targetTab = newTab ? createNewTab() : getActiveTab();
     if (mode === 'direct' || mode === 'proxy' || mode === 'auto') {
       targetTab.mode = mode;
@@ -334,7 +370,112 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
     if (focusDrawer && typeof openWorkspaceTab === 'function') {
       openWorkspaceTab('browser');
     }
+    if (agentStatus) {
+      showAgentHud(agentStatus, { autoHideMs: 4500 });
+    }
   }
+
+  async function runDomAction(cmd) {
+    automationAborted = false;
+    const { action, url, selector, text, value, viewport } = cmd || {};
+    openWorkspaceTab?.('browser');
+
+    if (viewport && viewportEl) {
+      viewportBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-browser-vp') === viewport));
+      viewportEl.classList.remove('vp-desktop', 'vp-tablet', 'vp-mobile');
+      viewportEl.classList.add(`vp-${viewport}`);
+    }
+
+    if (url) {
+      showAgentHud(`Navigate to ${url} and ${action || 'inspect'}...`);
+      openUrl(url, { focusDrawer: true });
+      await new Promise((r) => setTimeout(r, 1500));
+    } else {
+      showAgentHud(`Browser Agent: ${action || 'inspect'} ${selector || text || ''}`.trim());
+    }
+
+    if (automationAborted) return { ok: false, error: 'Stopped by user' };
+
+    if (!action || action === 'navigate' || action === 'open') {
+      showAgentHud(`Opened ${getActiveTab().url || url}`, { autoHideMs: 2200 });
+      return { ok: true, url: getActiveTab().url, title: getActiveTab().title };
+    }
+
+    // Try direct same-origin DOM manipulation first (e.g. localhost)
+    try {
+      const doc = iframe.contentDocument;
+      if (doc && doc.body) {
+        if (action === 'click') {
+          let el = selector ? doc.querySelector(selector) : null;
+          if (!el && text) {
+            const needle = String(text).toLowerCase();
+            el = Array.from(doc.querySelectorAll('button, a, input[type="submit"], [role="button"]')).find((n) =>
+              (n.textContent || n.value || '').toLowerCase().includes(needle)
+            );
+          }
+          if (el) {
+            el.click();
+            showAgentHud(`Clicked ${selector || text}`, { autoHideMs: 2200 });
+            return { ok: true, clicked: (el.textContent || el.tagName).trim().slice(0, 80) };
+          }
+          hideAgentHud();
+          return { ok: false, error: `Element not found: ${selector || text}` };
+        }
+        if (action === 'fill') {
+          const inp = selector ? doc.querySelector(selector) : null;
+          if (inp) {
+            inp.focus();
+            inp.value = String(value || '');
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+            showAgentHud(`Filled ${selector}`, { autoHideMs: 2200 });
+            return { ok: true, filled: selector };
+          }
+          hideAgentHud();
+          return { ok: false, error: `Input not found: ${selector}` };
+        }
+        if (action === 'inspect_dom' || action === 'check_errors') {
+          const buttons = Array.from(doc.querySelectorAll('button, [role="button"]'))
+            .slice(0, 20)
+            .map((b) => (b.textContent || '').trim().slice(0, 50))
+            .filter(Boolean);
+          const inputs = Array.from(doc.querySelectorAll('input, textarea, select'))
+            .slice(0, 15)
+            .map((i) => ({ tag: i.tagName.toLowerCase(), id: i.id, name: i.name, type: i.type, placeholder: i.placeholder }));
+          const textPreview = (doc.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+          showAgentHud(`Inspected ${doc.title || getActiveTab().url}`, { autoHideMs: 2200 });
+          return { ok: true, title: doc.title, url: getActiveTab().url, buttons, inputs, textPreview, consoleErrors: [], networkErrors: [] };
+        }
+      }
+    } catch {
+      // Cross-origin frame — fall through to postMessage proxy bridge
+    }
+
+    // Send command to proxied page bridge via postMessage
+    const reqId = `bcmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingCmdResolvers.delete(reqId);
+        resolve({ ok: false, error: 'Browser frame did not reply (switch to Proxy mode for external sites).' });
+      }, 4000);
+      pendingCmdResolvers.set(reqId, (payload) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+      try {
+        iframe.contentWindow?.postMessage({ type: 'flux-browser-cmd', reqId, action, selector, text, value }, '*');
+      } catch {
+        clearTimeout(timer);
+        pendingCmdResolvers.delete(reqId);
+        resolve({ ok: false, error: 'Could not message browser frame.' });
+      }
+    });
+
+    showAgentHud(result.ok ? `Completed: ${action}` : `Check: ${result.error || action}`, { autoHideMs: 2200 });
+    return result;
+  }
+
+  window.__fluxBrowserAutomate = runDomAction;
 
   // Event wiring
   btnNewTab?.addEventListener('click', () => createNewTab());
@@ -394,7 +535,6 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
 
   iframe.addEventListener('load', () => {
     setLoading(false);
-    // For same-origin pages, sync title automatically
     try {
       const docTitle = iframe.contentDocument?.title;
       if (docTitle && getActiveTab().url) {
@@ -406,7 +546,7 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
     }
   });
 
-  // Listen for navigation & title updates from proxied pages or Home screen
+  // Listen for navigation, title updates, and automation results from proxied pages
   window.addEventListener('message', (ev) => {
     const msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
@@ -420,6 +560,12 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
         updateToolbarState();
       }
       renderTabs();
+    } else if (msg.type === 'flux-browser-cmd-result' && msg.reqId) {
+      const fn = pendingCmdResolvers.get(msg.reqId);
+      if (fn) {
+        pendingCmdResolvers.delete(msg.reqId);
+        fn(msg);
+      }
     }
   });
 
@@ -427,13 +573,14 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
   on('browser:open', (payload) => {
     if (!payload) return;
     if (typeof payload === 'string') {
-      openUrl(payload, { focusDrawer: true });
+      openUrl(payload, { focusDrawer: true, agentStatus: `Navigate to ${payload}...` });
     } else if (payload.url) {
       openUrl(payload.url, {
         title: payload.title || '',
         newTab: Boolean(payload.newTab),
         mode: payload.mode || 'auto',
-        focusDrawer: payload.focusDrawer !== false
+        focusDrawer: payload.focusDrawer !== false,
+        agentStatus: payload.agentStatus || `Navigate to ${payload.url}...`
       });
     }
   });
@@ -445,6 +592,9 @@ export function initBuiltInBrowser({ openWorkspaceTab, showToast }) {
     openUrl,
     getActiveUrl: () => getActiveTab().url,
     newTab: createNewTab,
-    reload: () => loadTabFrame(getActiveTab())
+    reload: () => loadTabFrame(getActiveTab()),
+    automate: runDomAction,
+    showAgentHud,
+    hideAgentHud
   };
 }

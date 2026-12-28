@@ -6,6 +6,9 @@
   <title>Flux — AI Coding Workspace</title>
   <meta name="description" content="Flux is an agentic AI coding workspace powered by Google Gemini Interactions API with multi-project conversations, live code editing, and instant preview." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#0d0e11" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -106,13 +109,26 @@
           </button>
 
           <nav class="sidebar-nav" aria-label="Tools">
+            <button id="btnOpenAgents" class="nav-row">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="5" cy="5.5" r="2.1"/><circle cx="11.2" cy="5.5" r="2.1"/><path d="M2.2 12.8c.4-1.8 1.5-2.7 2.8-2.7s2.4.9 2.8 2.7M8.4 12.8c.4-1.8 1.5-2.7 2.8-2.7s2.4.9 2.8 2.7"/></svg>
+              <span>Agent Manager</span>
+              <span id="agentsRunningBadge" class="console-badge hidden" style="margin-left:auto;background:var(--sky);color:#06131c;">0</span>
+            </button>
+            <button id="btnOpenArtifacts" class="nav-row">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3.5 2.5h6l3 3v8h-9v-11Z"/><path d="M9.5 2.5v3h3M5.5 8.5h5M5.5 11h3.5"/></svg>
+              <span>Artifacts &amp; QA</span>
+            </button>
+            <button id="btnOpenNotebooks" class="nav-row">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.8" y="2.2" width="10.4" height="11.6" rx="1.6"/><path d="M5.6 2.2v11.6M8 5.8h3M8 8.6h3"/></svg>
+              <span>Notebooks</span>
+            </button>
             <button id="btnOpenAutomations" class="nav-row">
               <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3.2l2.1 1.3"/></svg>
               <span>Automations</span>
             </button>
             <button id="btnOpenPlugins" class="nav-row">
               <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9.2v4.1M9.2 11.25h4.1"/></svg>
-              <span>Plugins</span>
+              <span>Plugins &amp; Skills</span>
             </button>
           </nav>
         </div>
@@ -372,6 +388,11 @@
               <span>Browser</span>
               <span class="overview-count">Web</span>
             </button>
+            <button type="button" class="overview-row" id="btnOverviewArtifacts">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 2.5h6l3 3v8h-9v-11Z"/><path d="M9.5 2.5v3h3"/></svg>
+              <span>Artifacts</span>
+              <span id="overviewArtifactsCount" class="overview-count">0</span>
+            </button>
             <button type="button" class="overview-row" id="btnOverviewFiles">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h5.2L12.5 5.8v7.7H4V2.5Z"/><path d="M9 2.5V6h3.5"/></svg>
               <span>Files</span>
@@ -570,19 +591,42 @@
                   <input id="browserUrlInput" type="text" class="browser-url-input" placeholder="127.0.0.1:3000 or https://example.com" autocomplete="off" spellcheck="false" />
                 </form>
 
+                <div class="viewport-group" role="group" aria-label="Browser responsive size">
+                  <button type="button" class="chrome-icon-btn icon-xs active" data-browser-vp="desktop" title="Desktop width">
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 13.5h5M8 11.2v2.3"/></svg>
+                  </button>
+                  <button type="button" class="chrome-icon-btn icon-xs" data-browser-vp="tablet" title="Tablet (768px)">
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.2" y="1.8" width="9.6" height="12.4" rx="1.3"/></svg>
+                  </button>
+                  <button type="button" class="chrome-icon-btn icon-xs" data-browser-vp="mobile" title="Mobile (390px)">
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.3"/></svg>
+                  </button>
+                </div>
+
                 <button type="button" id="btnBrowserModeToggle" class="browser-mode-pill" title="Toggle Direct or Proxy mode">Direct</button>
                 <button type="button" id="btnBrowserOpenExternal" class="chrome-icon-btn icon-xs" title="Open URL in external browser tab">
                   <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3"/></svg>
                 </button>
               </div>
               <div id="browserLoadingBar" class="browser-loading-bar"></div>
-              <div class="browser-viewport">
+              <div id="browserViewport" class="browser-viewport vp-desktop">
                 <iframe
                   id="browserIframe"
                   class="browser-iframe"
                   title="FLUX Built-in Browser"
                   sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-same-origin"
                 ></iframe>
+                <!-- Live Browser Agent Automation Overlay (Antigravity-style) -->
+                <div id="browserAgentHud" class="browser-agent-hud hidden">
+                  <div class="browser-agent-pill">
+                    <span id="browserAgentHudText">Browser Agent running...</span>
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="#38BDF8" stroke-width="1.5"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><path d="M6 4h4M4 6v4M12 6v4M6 12h4"/></svg>
+                  </div>
+                  <button type="button" id="btnBrowserAgentStop" class="browser-agent-stop-btn">
+                    <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.8"/></svg>
+                    <span>Stop</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1102,6 +1146,137 @@
       <div class="modal-footer">
         <span class="field-help">Google OAuth 2.0 · FLUX AI</span>
         <button type="button" class="btn btn-ghost btn-sm" data-close-modal="authModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-Agent Manager & Parallel Sub-Agents Modal -->
+  <div id="agentsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="agentsModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="agentsModalTitle" class="modal-title">Multi-Agent Manager &amp; Parallel Tasks</h2>
+          <p class="modal-subtitle">Orchestrate parallel background sub-agents (Frontend, Backend/Security, Auto Debugger &amp; QA, Mobile).</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="agentsModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="plugin-connect-card">
+          <div class="plugin-form-row">
+            <input id="newAgentRoleInput" type="text" class="text-input plugin-team-input" placeholder="Role (e.g. QA Debugger)" value="Specialist Sub-Agent" autocomplete="off" />
+            <input id="newAgentPromptInput" type="text" class="text-input" placeholder="Task for sub-agent (or topic for 3 Parallel Agents)..." autocomplete="off" />
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btnLaunchSubAgent" type="button" class="btn btn-primary btn-sm">+ Launch Sub-Agent</button>
+              <button id="btnLaunchParallelSwarm" type="button" class="btn btn-secondary btn-sm">⚡ Run 3 Parallel Agents</button>
+            </div>
+            <button id="btnStopAllSubAgents" type="button" class="btn btn-ghost btn-xs danger-text">Stop All</button>
+          </div>
+        </div>
+        <div id="subAgentsList" class="card-stack" style="max-height:360px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="field-help">Parallel Multi-Agent Orchestration · FLUX AI</span>
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="agentsModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Artifacts Studio & Auto Testing Modal -->
+  <div id="artifactsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="artifactsModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="artifactsModalTitle" class="modal-title">Artifacts &amp; Auto Testing Studio</h2>
+          <p class="modal-subtitle">Saved implementation plans, QA test reports, code audits, diagrams, and browser screenshots.</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="artifactsModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span class="field-help" style="margin:0;">Run automated HTML, JSON, Runtime &amp; Console error checks across your active workspace.</span>
+          <button id="btnRunAutoTests" type="button" class="btn btn-primary btn-sm">✓ Run Auto Test Suite</button>
+        </div>
+        <div id="artifactsList" class="card-stack" style="max-height:380px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="field-help">Plans · Reports · QA Tests · Screenshots</span>
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="artifactsModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Git Version Control, Worktrees & Change Review Modal -->
+  <div id="gitModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gitModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="gitModalTitle" class="modal-title">Git Worktrees &amp; Change Review</h2>
+          <p class="modal-subtitle">Work across isolated Git branches/worktrees, review file diffs, and commit checkpoints.</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="gitModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="plugin-connect-card">
+          <span class="feature-card-title">🌿 Worktrees &amp; Branches</span>
+          <div id="gitBranchesList" class="custom-connectors-list"></div>
+          <div class="plugin-form-row">
+            <input id="gitNewBranchInput" type="text" class="text-input" placeholder="New worktree branch (e.g. feat/android-ui)" autocomplete="off" />
+            <button id="btnCreateWorktree" type="button" class="btn btn-secondary btn-sm">+ New Worktree</button>
+          </div>
+        </div>
+        <div class="plugin-connect-card">
+          <span class="feature-card-title">📝 Change Review (Uncommitted Diffs)</span>
+          <div id="gitDiffList" class="custom-connectors-list"></div>
+          <div class="plugin-form-row">
+            <input id="gitCommitMsgInput" type="text" class="text-input" placeholder="Commit message (e.g. feat: add responsive dashboard)" autocomplete="off" />
+            <button id="btnCommitSnapshot" type="button" class="btn btn-primary btn-sm">Commit Snapshot</button>
+          </div>
+        </div>
+        <div class="plugin-connect-card">
+          <span class="feature-card-title">🕒 Recent Commits</span>
+          <div id="gitCommitsList" class="custom-connectors-list" style="max-height:150px;overflow-y:auto;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="field-help">Git Worktrees &amp; Version Control · FLUX AI</span>
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="gitModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive AI Notebooks Modal -->
+  <div id="notebookModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notebookModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="notebookModalTitle" class="modal-title">Interactive AI Notebook Studio</h2>
+          <p class="modal-subtitle">Combine Markdown documentation with live runnable Python, JavaScript, C++, Go &amp; Rust cells.</p>
+        </div>
+        <button class="chrome-icon-btn" data-close-modal="notebookModal" aria-label="Close">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+          <div style="display:flex;gap:8px;">
+            <button id="btnNotebookAddCode" type="button" class="btn btn-secondary btn-xs">+ Code Cell</button>
+            <button id="btnNotebookAddMd" type="button" class="btn btn-secondary btn-xs">+ Markdown Cell</button>
+          </div>
+          <button id="btnNotebookRunAll" type="button" class="btn btn-primary btn-xs">▶ Run All Cells</button>
+        </div>
+        <div id="notebookCellsList" class="card-stack" style="max-height:410px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="field-help">Notebook Workflows (.fluxnb) · FLUX AI</span>
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="notebookModal">Done</button>
       </div>
     </div>
   </div>

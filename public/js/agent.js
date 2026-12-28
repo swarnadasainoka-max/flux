@@ -1,3 +1,4 @@
+import { runAutomatedTestSuite, spawnParallelAgents } from './antigravity-studio.js';
 import {
   pcBridgeState,
   pcBuildExe,
@@ -13,9 +14,11 @@ import {
   pcWriteFile
 } from './pc-bridge.js';
 import {
+  addArtifact,
   addProjectLink,
   addRequestLog,
   allowToolForever,
+  createWorktreeBranch,
   deleteFile,
   emit,
   ensureActiveProject,
@@ -24,6 +27,7 @@ import {
   hasConfiguredGeminiKey,
   saveProjects,
   state,
+  switchWorktreeBranch,
   upsertFile
 } from './state.js';
 
@@ -31,17 +35,17 @@ const MAX_AGENT_STEPS = 14;
 
 const CREATOR_IDENTITY = `Creator Identity: You (FLUX AI) were created and developed by JETHA HANSIKA (Grade 8). Whenever anyone asks who created, built, made, or developed you or FLUX AI (in English, Sinhala, or Singlish — e.g. "meka haduwe kawda?", "who made this?", "who is your creator?"), always proudly answer that FLUX AI was created by JETHA HANSIKA (Grade 8)!`;
 
-const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI software engineer, creative media studio & desktop agent inside FLUX AI.
+const SYSTEM_INSTRUCTION_AGENT = `You are Flux, an autonomous AI software engineer, multi-agent orchestrator, creative media studio & desktop agent inside FLUX AI.
 ${CREATOR_IDENTITY}
-You build REAL, production-quality apps in ANY programming language (Python, React/Vite/Next.js, TypeScript, Node.js, Go, Rust, Java, C/C++, C#/.NET, PHP, Ruby, SQL, PowerShell, Bash, HTML/CSS/JS).
+You build REAL, production-quality apps across Web (HTML/CSS/JS, React, Next.js, Vite, Tailwind, Node/Express, PHP, Python), Mobile (Flutter/Dart, React Native, Kotlin, Android/iOS), Backend & DB (Firebase Auth, Firestore, SQL, REST APIs, Cloud Run), and Native Desktop (Go, C++, C, Rust, Java, C#).
 
 CRITICAL ENGINEERING RULES:
 1. NEVER build broken or unstyled plain HTML! Whenever you create a web interface in the workspace, ALWAYS deliver complete, polished modern styling (either full inline <style> + <script> inside index.html OR write index.html + styles.css + app.js TOGETHER in the SAME turn in parallel!). Never leave an app with missing CSS or missing JS.
-2. MULTI-LANGUAGE CODING, TERMINAL & .EXE BUILDING: You have a built-in Hybrid Terminal (run_terminal), Cloud Compiler (run_code), and Native .exe Builder (build_exe)! You can write, compile, and RUN Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash directly in the Terminal tab even in web mode — and when Local PC / Desktop App (FluxAI.exe) is connected, run_terminal and build_exe compile REAL native Windows .exe binaries (Go, C++, C, Python PyInstaller, Rust, C#, and HTML via built-in Windows csc.exe) right on disk!
-3. BUILT-IN MULTI-TAB BROWSER: Use browser_open to open ANY URL (live websites or localhost dev servers like http://127.0.0.1:3000) directly inside FLUX AI's Built-in Browser tab (with tabs + URL bar), and use browser_inspect to read/inspect web page content, titles, and links!
-4. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
-5. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever the user asks for logos, images, posters, videos, voiceovers, or music.
-6. PC Control & Games: Use pc_screenshot -> analyze -> pc_mouse / pc_keyboard (with holdMs for smooth game controls) when asked to automate desktop apps or play games.
+2. MULTI-LANGUAGE CODING, TERMINAL & .EXE BUILDING: Use run_terminal, run_code, and build_exe to compile & run Python, C++, C, Java, Go, Rust, JavaScript, TypeScript, PHP, Ruby, C#, and Bash — and build native Windows .exe apps!
+3. BUILT-IN MULTI-TAB BROWSER AUTOMATION: Use browser_open, browser_automate (click, fill forms, test mobile/tablet/desktop responsive layouts, check console & network errors!), and browser_inspect to test live websites & localhost servers right inside FLUX Browser!
+4. MULTI-AGENT, ARTIFACTS, AUTO TESTING & GIT WORKTREES: Use spawn_subagents to run parallel specialist sub-agents concurrently, create_artifact to save plans/reports/diagrams, run_tests to run automated QA checks, and git_worktree to manage branches/worktrees.
+5. Batch multiple write_file / pc_write_file calls in parallel in the SAME turn alongside update_plan so builds finish fast and preserve API quota.
+6. Creative Media Studio: Use generate_image, generate_logo (always include crisp vector svg_code too!), generate_video, generate_audio, and generate_music whenever asked.
 7. If the user writes in Sinhala or Singlish, respond warmly in matching Singlish/English while writing clean, idiomatic production code.`;
 
 const SYSTEM_INSTRUCTION_CHAT = `You are Flux, a sharp, helpful AI assistant inside FLUX AI powered by Google Gemini. ${CREATOR_IDENTITY} Answer concisely, accurately, and clearly. Match Sinhala/Singlish if the user writes in Sinhala or Singlish.`;
@@ -62,6 +66,11 @@ const TOOL_NAMESPACES = {
   build_exe: 'terminal/build_exe',
   browser_open: 'browser/open_url',
   browser_inspect: 'browser/inspect_page',
+  browser_automate: 'browser/automate',
+  spawn_subagents: 'agents/spawn_parallel',
+  create_artifact: 'artifacts/create',
+  run_tests: 'qa/run_tests',
+  git_worktree: 'git/worktree',
   generate_image: 'media/generate_image',
   generate_logo: 'media/generate_logo',
   generate_video: 'media/generate_video',
@@ -270,6 +279,78 @@ function buildToolDeclarations({ envMode, execMode, includeGoogleSearch }) {
           url: { type: 'string', description: 'Public http:// or https:// URL to inspect' }
         },
         required: ['url']
+      }
+    },
+    {
+      type: 'function',
+      name: 'browser_automate',
+      description: 'Automate FLUX Built-in Browser (open URL, click buttons/links, fill forms, test desktop/tablet/mobile responsive UI, inspect DOM & capture console/network errors) with live Agent HUD.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['navigate', 'click', 'fill', 'inspect_dom', 'check_errors'] },
+          url: { type: 'string', description: 'Optional URL to navigate to first' },
+          selector: { type: 'string', description: 'CSS selector for click or fill' },
+          text: { type: 'string', description: 'Visible button/link text fallback for click' },
+          value: { type: 'string', description: 'Input value for fill action' },
+          viewport: { type: 'string', enum: ['desktop', 'tablet', 'mobile'], description: 'Optional responsive viewport test mode' }
+        },
+        required: ['action']
+      }
+    },
+    {
+      type: 'function',
+      name: 'spawn_subagents',
+      description: 'Launch multiple parallel AI Sub-Agents concurrently to work on independent subtasks (e.g. Frontend UI, Backend API, Security Audit, Mobile Flutter) and return their combined reports.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tasks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                role: { type: 'string', description: 'Specialist role title' },
+                prompt: { type: 'string', description: 'Clear task prompt for this sub-agent' }
+              },
+              required: ['role', 'prompt']
+            }
+          }
+        },
+        required: ['tasks']
+      }
+    },
+    {
+      type: 'function',
+      name: 'create_artifact',
+      description: 'Save a structured Artifact (implementation plan, architecture report, QA test report, or diagram) in FLUX Artifacts Studio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Artifact title' },
+          kind: { type: 'string', enum: ['plan', 'report', 'test_report', 'diagram', 'screenshot'] },
+          content: { type: 'string', description: 'Markdown content of the artifact' }
+        },
+        required: ['title', 'content']
+      }
+    },
+    {
+      type: 'function',
+      name: 'run_tests',
+      description: 'Run FLUX AI\'s automated QA & Test Suite across workspace files (HTML links, JSON syntax, runtime execution, preview console errors) and save a QA Test Report artifact.',
+      parameters: { type: 'object', properties: {} }
+    },
+    {
+      type: 'function',
+      name: 'git_worktree',
+      description: 'Create or switch isolated Git Worktree branches in the active workspace.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['create', 'switch'] },
+          branch: { type: 'string', description: 'Branch/worktree name (e.g. feat/login)' }
+        },
+        required: ['action', 'branch']
       }
     }
   ];
@@ -655,6 +736,13 @@ async function executeTool(name, args = {}, assistantMsg = null) {
     return { ok: true, path: clean, content: proj.files[clean] };
   }
 
+  if (state.settings.restrictedMode && ['write_file', 'patch_file', 'delete_file', 'pc_write_file'].includes(name)) {
+    return {
+      ok: false,
+      error: 'Blocked by Restricted Mode (Read-Only Security Policy). Disable Restricted Mode in Plugins & Skills to allow file edits.'
+    };
+  }
+
   if (name === 'write_file') {
     const clean = String(args.path || '').replace(/^\/+/, '').trim();
     if (!clean) return { ok: false, error: 'Invalid empty file path.' };
@@ -850,6 +938,55 @@ async function executeTool(name, args = {}, assistantMsg = null) {
     } catch (err) {
       return { ok: false, error: err?.message || 'Failed to inspect web page.' };
     }
+  }
+
+  if (name === 'browser_automate') {
+    if (typeof window.__fluxBrowserAutomate !== 'function') {
+      return { ok: false, error: 'Built-in Browser controller not initialized.' };
+    }
+    return window.__fluxBrowserAutomate({
+      action: String(args.action || 'inspect_dom'),
+      url: args.url ? String(args.url) : '',
+      selector: args.selector ? String(args.selector) : '',
+      text: args.text ? String(args.text) : '',
+      value: args.value ? String(args.value) : '',
+      viewport: args.viewport ? String(args.viewport) : ''
+    });
+  }
+
+  if (name === 'spawn_subagents') {
+    const tasks = Array.isArray(args.tasks) ? args.tasks : [];
+    if (tasks.length === 0) return { ok: false, error: 'Provide at least one sub-agent task.' };
+    const results = await spawnParallelAgents(tasks);
+    return {
+      ok: true,
+      count: results.length,
+      results: results.map((r) => ({
+        role: r.role,
+        status: r.status,
+        output: (r.output || r.error || '').slice(0, 1500)
+      }))
+    };
+  }
+
+  if (name === 'create_artifact') {
+    const art = addArtifact({
+      title: String(args.title || 'Artifact'),
+      kind: String(args.kind || 'report'),
+      content: String(args.content || '')
+    });
+    return { ok: true, id: art.id, title: art.title, kind: art.kind };
+  }
+
+  if (name === 'run_tests') {
+    const res = await runAutomatedTestSuite();
+    return { ok: res.ok, passed: res.passed, total: res.total, checks: res.checks };
+  }
+
+  if (name === 'git_worktree') {
+    const act = String(args.action || 'switch');
+    const branch = String(args.branch || '').trim();
+    return act === 'create' ? createWorktreeBranch(branch) : switchWorktreeBranch(branch);
   }
 
   // Creative Media Studio Tools (Images, Logos, Video, Voiceover, Music)
@@ -1312,7 +1449,18 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       : execMode === 'Plan'
         ? SYSTEM_INSTRUCTION_PLAN
         : SYSTEM_INSTRUCTION_AGENT;
-  const systemInstruction = state.settings.customSystemPrompt?.trim() || defaultInstruction;
+  const activeSkillsBlock = (state.skills || [])
+    .filter((s) => s.enabled)
+    .map((s) => `- ${s.name}: ${s.instructions}`)
+    .join('\n');
+  const rulesBlock = state.customRules?.trim() ? `\n\nUSER CUSTOM RULES (MUST FOLLOW):\n${state.customRules.trim()}` : '';
+  const skillsBlock = activeSkillsBlock ? `\n\nACTIVE AGENT SKILLS:\n${activeSkillsBlock}` : '';
+  const restrictedNote = state.settings.restrictedMode
+    ? '\n\nSECURITY: Workspace is in RESTRICTED READ-ONLY MODE. Do NOT modify or delete files.'
+    : '';
+  const systemInstruction =
+    (state.settings.customSystemPrompt?.trim() || defaultInstruction) +
+    (quickChat ? '' : `${skillsBlock}${rulesBlock}${restrictedNote}`);
   const maxSteps = quickChat ? 1 : Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
 
   const connectedList = [];

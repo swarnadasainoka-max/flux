@@ -1,8 +1,16 @@
 import {
+  addMcpServer,
+  addSkill,
+  addSshProfile,
+  deleteMcpServer,
+  deleteSkill,
+  deleteSshProfile,
   hasConfiguredGeminiKey,
+  saveCustomRules,
   saveIntegrations,
   saveSettings,
-  state
+  state,
+  toggleSkill
 } from './state.js';
 
 function escapeHtml(str) {
@@ -24,13 +32,98 @@ async function callIntegrationTest(provider, token) {
   return res.json();
 }
 
-export function initPluginsHub({ showToast, onOpenSettings, onOpenPreview, onExportZip }) {
+export function initPluginsHub({ showToast, onOpenSettings, onRunSshCommand }) {
   const container = document.getElementById('pluginsList');
 
   function render() {
     const { vercel, github, customConnectors } = state.integrations;
 
     container.innerHTML = `
+      <!-- Security & Workspace Sandbox Controls -->
+      <div class="plugin-connect-card">
+        <div class="plugin-card-top">
+          <div class="feature-card-info">
+            <span class="feature-card-title">🛡 Security &amp; Workspace Permissions <span class="plugin-pill ${state.settings.restrictedMode ? 'err' : 'ok'}">${state.settings.restrictedMode ? 'Restricted' : 'Active'}</span></span>
+            <span class="feature-card-desc">Control Restricted Mode, Terminal Sandbox, and approval gates for sensitive file/command actions.</span>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--text-secondary);">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="chkSecRestricted" ${state.settings.restrictedMode ? 'checked' : ''} />
+            <span>Restricted Mode (Read-Only Files)</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="chkSecSandbox" ${state.settings.terminalSandbox !== false ? 'checked' : ''} />
+            <span>Terminal Sandbox</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="chkSecApproval" ${state.settings.sensitiveApproval ? 'checked' : ''} />
+            <span>Require Approval for Sensitive Actions</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Agent Skills -->
+      <div class="plugin-connect-card">
+        <div class="plugin-card-top">
+          <div class="feature-card-info">
+            <span class="feature-card-title">⚡ Agent Skills <span class="plugin-pill ok">${(state.skills || []).filter((s) => s.enabled).length} Active</span></span>
+            <span class="feature-card-desc">Modular domain expertise (Flutter/Android, React/Next.js, Firebase/Firestore, Auto Debugger) injected into FLUX AI.</span>
+          </div>
+        </div>
+        <div id="skillsListBox" class="custom-connectors-list"></div>
+        <div class="plugin-form-row">
+          <input id="inputNewSkillName" type="text" class="text-input" placeholder="Skill name (e.g. Cloud Run Deployer)" autocomplete="off" />
+          <input id="inputNewSkillInstr" type="text" class="text-input" placeholder="Skill instructions..." autocomplete="off" />
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddSkill">+ Skill</button>
+        </div>
+      </div>
+
+      <!-- Custom AI Rules -->
+      <div class="plugin-connect-card">
+        <div class="plugin-card-top">
+          <div class="feature-card-info">
+            <span class="feature-card-title">📜 Custom Rules</span>
+            <span class="feature-card-desc">Project &amp; global instructions the AI agent must always follow (like Antigravity rules).</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-xs" id="btnSaveRules">Save Rules</button>
+        </div>
+        <textarea id="textareaCustomRules" class="text-input admin-textarea" rows="3" placeholder="e.g. Always write TypeScript with strict types, include dark theme support, and run automated tests after edits...">${escapeHtml(state.customRules || '')}</textarea>
+      </div>
+
+      <!-- MCP Server Integration -->
+      <div class="plugin-connect-card">
+        <div class="plugin-card-top">
+          <div class="feature-card-info">
+            <span class="feature-card-title">🧩 MCP Servers &amp; Apps <span class="plugin-pill">${(state.mcpServers || []).length} Configured</span></span>
+            <span class="feature-card-desc">Connect Model Context Protocol (MCP) HTTP/SSE servers so Flux can invoke external tools &amp; data sources.</span>
+          </div>
+        </div>
+        <div id="mcpServersListBox" class="custom-connectors-list"></div>
+        <div class="plugin-form-row">
+          <input id="inputMcpName" type="text" class="text-input" placeholder="Server name (e.g. Supabase MCP)" autocomplete="off" />
+          <input id="inputMcpUrl" type="url" class="text-input" placeholder="https://mcp.example.com/rpc" autocomplete="off" />
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddMcp">+ Add MCP</button>
+        </div>
+      </div>
+
+      <!-- SSH Remote Servers -->
+      <div class="plugin-connect-card">
+        <div class="plugin-card-top">
+          <div class="feature-card-info">
+            <span class="feature-card-title">🖥 SSH Remote Servers <span class="plugin-pill">${(state.sshProfiles || []).length} Saved</span></span>
+            <span class="feature-card-desc">Save remote Linux/Cloud servers and launch SSH sessions directly in FLUX Terminal.</span>
+          </div>
+        </div>
+        <div id="sshProfilesListBox" class="custom-connectors-list"></div>
+        <div class="plugin-form-row">
+          <input id="inputSshName" type="text" class="text-input" placeholder="Label (e.g. Prod VPS)" autocomplete="off" />
+          <input id="inputSshUser" type="text" class="text-input plugin-team-input" placeholder="user (root)" autocomplete="off" />
+          <input id="inputSshHost" type="text" class="text-input" placeholder="host / IP" autocomplete="off" />
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddSsh">+ SSH</button>
+        </div>
+      </div>
+
       <!-- Vercel Plugin Card -->
       <div class="plugin-connect-card">
         <div class="plugin-card-top">
@@ -62,48 +155,190 @@ export function initPluginsHub({ showToast, onOpenSettings, onOpenPreview, onExp
         </div>
       </div>
 
-      <!-- Custom App / API Connectors (Supabase, Firebase, Slack, Notion, Webhooks, REST APIs) -->
+      <!-- Connect Any Custom External App / API -->
       <div class="plugin-connect-card">
         <div class="plugin-card-top">
           <div class="feature-card-info">
-            <span class="feature-card-title">🔌 Custom App / API Connectors (${customConnectors.length})</span>
-            <span class="feature-card-desc">Connect any external app or REST API (Supabase, Firebase, Slack/Discord Webhooks, Notion, Stripe, custom backend) so Flux can call it autonomously.</span>
+            <span class="feature-card-title">🔌 Custom External App / API Connectors <span class="plugin-pill">${customConnectors.length} Added</span></span>
+            <span class="feature-card-desc">Connect ANY third-party app or REST API (Supabase, Firebase, Stripe, Notion, Slack, OpenAI, custom webhooks).</span>
           </div>
         </div>
         <div id="customConnectorsList" class="custom-connectors-list"></div>
         <div class="custom-connector-form">
-          <input id="inputConnName" type="text" class="text-input" placeholder="App Name (e.g. Supabase, Slack)" />
-          <input id="inputConnUrl" type="url" class="text-input" placeholder="Base URL (e.g. https://xyz.supabase.co/rest/v1)" />
           <div class="plugin-form-row">
-            <input id="inputConnAuthHeader" type="text" class="text-input" placeholder="Auth Header (e.g. Authorization or apikey)" value="Authorization" />
-            <input id="inputConnAuthValue" type="password" class="text-input" placeholder="Auth Value (e.g. Bearer sk-...)" autocomplete="off" />
+            <input id="inputConnName" type="text" class="text-input" placeholder="App Name (e.g. Supabase)" autocomplete="off" />
+            <input id="inputConnUrl" type="url" class="text-input" placeholder="Base URL (https://api.example.com)" autocomplete="off" />
+          </div>
+          <div class="plugin-form-row">
+            <input id="inputConnAuthHeader" type="text" class="text-input plugin-team-input" placeholder="Header (Authorization)" value="Authorization" autocomplete="off" />
+            <input id="inputConnAuthValue" type="password" class="text-input" placeholder="Header value (Bearer sk_...)" autocomplete="off" />
             <button type="button" class="btn btn-secondary btn-sm" id="btnAddConnector">+ Add App</button>
           </div>
         </div>
       </div>
 
-      <!-- Built-in Capabilities -->
+      <!-- Built-in Core Capabilities -->
       <div class="feature-card">
         <div class="feature-card-info">
           <span class="feature-card-title">Google Gemini Interactions API</span>
-          <span class="feature-card-desc">${hasConfiguredGeminiKey() ? 'Active — Streaming reasoning & autonomous tools ready.' : 'Add API key in Settings to activate.'}</span>
+          <span class="feature-card-desc">${hasConfiguredGeminiKey() ? 'Connected and active for streaming multi-step coding & multi-agent orchestration.' : 'Not connected — add your API key in Settings.'}</span>
         </div>
-        <button type="button" class="btn btn-secondary btn-xs" id="btnPluginGeminiCfg">Settings</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnPluginGeminiCfg">Configure</button>
       </div>
-
       <div class="feature-card">
         <div class="feature-card-info">
           <span class="feature-card-title">Live Google Search Grounding</span>
-          <span class="feature-card-desc">Ground coding answers and live docs with Google Search.</span>
+          <span class="feature-card-desc">${state.settings.searchGrounding ? 'Enabled — Flux checks real-time web sources.' : 'Disabled — toggle on for live web grounding.'}</span>
         </div>
-        <button type="button" class="btn btn-secondary btn-xs" id="btnPluginToggleSearch">${state.settings.searchGrounding ? 'Enabled ✓' : 'Enable'}</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnPluginToggleSearch">${state.settings.searchGrounding ? 'Disable' : 'Enable'}</button>
       </div>
     `;
+
+    // Security checkboxes
+    container.querySelector('#chkSecRestricted').addEventListener('change', (e) => {
+      saveSettings({ restrictedMode: e.target.checked });
+      showToast(e.target.checked ? 'Restricted Mode ON (AI file writes blocked)' : 'Restricted Mode OFF', 'info');
+      render();
+    });
+    container.querySelector('#chkSecSandbox').addEventListener('change', (e) => {
+      saveSettings({ terminalSandbox: e.target.checked });
+      showToast(e.target.checked ? 'Terminal Sandbox enabled' : 'Terminal Sandbox disabled', 'info');
+    });
+    container.querySelector('#chkSecApproval').addEventListener('change', (e) => {
+      saveSettings({
+        sensitiveApproval: e.target.checked,
+        execMode: e.target.checked ? 'Request Review' : state.settings.execMode
+      });
+      showToast(e.target.checked ? 'Approval required for sensitive actions' : 'Sensitive action approval relaxed', 'info');
+    });
+
+    // Render Skills
+    const skillsBox = container.querySelector('#skillsListBox');
+    for (const sk of state.skills || []) {
+      const row = document.createElement('div');
+      row.className = 'connector-row';
+      row.innerHTML = `
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;flex:1;min-width:0;">
+          <input type="checkbox" ${sk.enabled ? 'checked' : ''} style="margin-top:3px;" />
+          <div class="connector-row-info">
+            <strong></strong>
+            <code></code>
+          </div>
+        </label>
+        <button type="button" class="btn btn-ghost btn-xs danger-text">Remove</button>
+      `;
+      row.querySelector('strong').textContent = sk.name;
+      row.querySelector('code').textContent = sk.instructions;
+      row.querySelector('input').addEventListener('change', (e) => {
+        toggleSkill(sk.id, e.target.checked);
+        render();
+      });
+      row.querySelector('button').addEventListener('click', () => {
+        deleteSkill(sk.id);
+        render();
+      });
+      skillsBox.appendChild(row);
+    }
+
+    container.querySelector('#btnAddSkill').addEventListener('click', () => {
+      const name = container.querySelector('#inputNewSkillName').value.trim();
+      const instr = container.querySelector('#inputNewSkillInstr').value.trim();
+      if (!name || !instr) {
+        showToast('Enter both Skill Name and Instructions.', 'error');
+        return;
+      }
+      addSkill(name, instr);
+      showToast(`Added Agent Skill "${name}"`, 'success');
+      render();
+    });
+
+    // Save Custom Rules
+    container.querySelector('#btnSaveRules').addEventListener('click', () => {
+      saveCustomRules(container.querySelector('#textareaCustomRules').value);
+      showToast('Saved Custom AI Rules!', 'success');
+    });
+
+    // Render MCP Servers
+    const mcpBox = container.querySelector('#mcpServersListBox');
+    if ((state.mcpServers || []).length === 0) {
+      mcpBox.innerHTML = '<div class="overview-empty">No MCP servers configured yet.</div>';
+    } else {
+      for (const m of state.mcpServers) {
+        const row = document.createElement('div');
+        row.className = 'connector-row';
+        row.innerHTML = `
+          <div class="connector-row-info"><strong></strong><code></code></div>
+          <button type="button" class="btn btn-ghost btn-xs danger-text">Remove</button>
+        `;
+        row.querySelector('strong').textContent = m.name;
+        row.querySelector('code').textContent = m.url;
+        row.querySelector('button').addEventListener('click', () => {
+          deleteMcpServer(m.id);
+          render();
+        });
+        mcpBox.appendChild(row);
+      }
+    }
+
+    container.querySelector('#btnAddMcp').addEventListener('click', () => {
+      const name = container.querySelector('#inputMcpName').value.trim();
+      const url = container.querySelector('#inputMcpUrl').value.trim();
+      if (!name || !url) {
+        showToast('Enter both MCP Server name and URL.', 'error');
+        return;
+      }
+      addMcpServer({ name, url });
+      showToast(`Added MCP Server "${name}"`, 'success');
+      render();
+    });
+
+    // Render SSH Profiles
+    const sshBox = container.querySelector('#sshProfilesListBox');
+    if ((state.sshProfiles || []).length === 0) {
+      sshBox.innerHTML = '<div class="overview-empty">No SSH servers saved yet.</div>';
+    } else {
+      for (const s of state.sshProfiles) {
+        const cmd = `ssh ${s.user}@${s.host}${s.port && s.port !== 22 ? ` -p ${s.port}` : ''}`;
+        const row = document.createElement('div');
+        row.className = 'connector-row';
+        row.innerHTML = `
+          <div class="connector-row-info"><strong></strong><code></code></div>
+          <div style="display:flex;gap:4px;">
+            <button type="button" class="btn btn-secondary btn-xs" data-ssh-go>Connect</button>
+            <button type="button" class="btn btn-ghost btn-xs danger-text" data-ssh-del>Remove</button>
+          </div>
+        `;
+        row.querySelector('strong').textContent = s.name;
+        row.querySelector('code').textContent = cmd;
+        row.querySelector('[data-ssh-go]').addEventListener('click', () => {
+          document.getElementById('pluginsModal').classList.add('hidden');
+          onRunSshCommand?.(cmd);
+        });
+        row.querySelector('[data-ssh-del]').addEventListener('click', () => {
+          deleteSshProfile(s.id);
+          render();
+        });
+        sshBox.appendChild(row);
+      }
+    }
+
+    container.querySelector('#btnAddSsh').addEventListener('click', () => {
+      const name = container.querySelector('#inputSshName').value.trim();
+      const user = container.querySelector('#inputSshUser').value.trim() || 'root';
+      const host = container.querySelector('#inputSshHost').value.trim();
+      if (!host) {
+        showToast('Enter an SSH host or IP address.', 'error');
+        return;
+      }
+      addSshProfile({ name: name || host, user, host });
+      showToast(`Saved SSH profile "${name || host}"`, 'success');
+      render();
+    });
 
     // Render existing custom connectors
     const connListEl = container.querySelector('#customConnectorsList');
     if (customConnectors.length === 0) {
-      connListEl.innerHTML = '<div class="field-help">No custom external apps connected yet.</div>';
+      connListEl.innerHTML = '<div class="overview-empty">No custom external apps connected yet.</div>';
     } else {
       for (const conn of customConnectors) {
         const row = document.createElement('div');
@@ -113,7 +348,7 @@ export function initPluginsHub({ showToast, onOpenSettings, onOpenPreview, onExp
             <strong></strong>
             <code></code>
           </div>
-          <button type="button" class="btn btn-ghost btn-xs">Remove</button>
+          <button type="button" class="btn btn-ghost btn-xs danger-text">Remove</button>
         `;
         row.querySelector('strong').textContent = conn.name;
         row.querySelector('code').textContent = conn.baseUrl;
