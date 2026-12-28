@@ -7,6 +7,7 @@ import {
 } from './state.js';
 
 const SLASH_COMMANDS = [
+  { cmd: '/folder', desc: 'Select a real folder on your PC to build inside' },
   { cmd: '/preview', desc: 'Open Live Preview panel' },
   { cmd: '/code', desc: 'Open Code Editor panel' },
   { cmd: '/split', desc: 'Open Split Code + Preview panel' },

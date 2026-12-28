@@ -148,6 +148,10 @@ export function initEditor({ onContentChanged, showToast }) {
     });
 
     fileTree.innerHTML = '';
+    if (fileNames.length === 0) {
+      fileTree.innerHTML = '<div class="console-empty" style="font-size:11px;padding:8px 6px;">No files yet.<br/>Open a folder or ask Flux to build.</div>';
+      return;
+    }
     for (const filename of fileNames) {
       const meta = getFileMeta(filename);
       const item = document.createElement('div');

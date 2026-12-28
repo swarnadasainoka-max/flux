@@ -320,20 +320,30 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   let contextualInput = prompt;
   if (envMode !== 'Chat') {
-    const fileListSummary = Object.keys(proj.files).join(', ');
+    const fileKeys = Object.keys(proj.files);
+    const fileListSummary = fileKeys.length > 0 ? fileKeys.join(', ') : '(empty workspace — no files yet)';
+    const folderNote = proj.localFolderName ? ` | Local PC Folder: "${proj.localFolderName}" (files written here save directly to user disk)` : '';
     let attachedSnippet = '';
     for (const f of mentionedFiles) {
       if (f in proj.files) {
         attachedSnippet += `\n\n--- Mentioned file: ${f} ---\n${proj.files[f].slice(0, 6000)}`;
       }
     }
-    contextualInput = `[Project: "${proj.name}" | Branch: ${proj.branch || 'main'} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
+    contextualInput = `[Project: "${proj.name}"${folderNote} | Files: ${fileListSummary}]${attachedSnippet}\n\n${prompt}`;
   }
 
   let currentInput = contextualInput;
   let currentInteractionId = conv.previousInteractionId || undefined;
   let totalTokensAccum = null;
   let anyFileModified = false;
+
+  const extractStepText = (contentArr) => {
+    if (!Array.isArray(contentArr)) return '';
+    return contentArr
+      .filter((c) => c && (c.type === 'text' || typeof c.text === 'string'))
+      .map((c) => c.text || '')
+      .join('');
+  };
 
   try {
     const tools = buildToolDeclarations({
@@ -346,6 +356,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       const pendingCallsByIndex = new Map();
       let completedInteractionId = null;
       let completedStatus = 'completed';
+      let turnTextReceived = false;
 
       const generationConfig = {};
       if (state.settings.thinkingSummaries) {
@@ -372,11 +383,27 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
         onEvent: (event) => {
           const type = event.event_type;
 
-          if (type === 'interaction.created' && event.interaction?.id) {
-            completedInteractionId = event.interaction.id;
+          if ((type === 'interaction.created' || type === 'interaction.start') && (event.interaction?.id || event.id)) {
+            completedInteractionId = event.interaction?.id || event.id;
           } else if (type === 'step.start') {
             const step = event.step || {};
-            if (step.type === 'function_call') {
+            if (step.type === 'model_output') {
+              const initialText = extractStepText(step.content);
+              if (initialText) {
+                turnTextReceived = true;
+                assistantMsg.text += initialText;
+                emit('chat:change', conv.messages);
+              }
+            } else if (step.type === 'thought') {
+              const initialThought =
+                (typeof step.summary === 'string' ? step.summary : '') ||
+                extractStepText(step.summary) ||
+                extractStepText(step.content);
+              if (initialThought) {
+                assistantMsg.thought += initialThought;
+                emit('chat:change', conv.messages);
+              }
+            } else if (step.type === 'function_call') {
               const callObj = {
                 id: step.id || `call_${Date.now()}_${event.index}`,
                 name: step.name || 'tool',
@@ -401,7 +428,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
               assistantMsg.toolCalls.push(searchObj);
               emit('chat:change', conv.messages);
             }
-          } else if (type === 'step.delta') {
+          } else if (type === 'step.delta' || type === 'content.delta') {
             const delta = event.delta || {};
             if (delta.type === 'thought_summary') {
               const t = delta.content?.text || delta.text || '';
@@ -410,14 +437,21 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
                 emit('chat:change', conv.messages);
               }
             } else if (delta.type === 'text') {
-              if (delta.text) {
-                assistantMsg.text += delta.text;
+              const chunk = delta.text || delta.content?.text || '';
+              if (chunk) {
+                turnTextReceived = true;
+                assistantMsg.text += chunk;
                 emit('chat:change', conv.messages);
               }
             } else if (delta.type === 'arguments_delta') {
               const callObj = pendingCallsByIndex.get(event.index);
               if (callObj && typeof delta.arguments === 'string') {
                 callObj.argsStr += delta.arguments;
+              }
+            } else if (delta.type === 'function_call') {
+              const callObj = pendingCallsByIndex.get(event.index);
+              if (callObj && delta.arguments && typeof delta.arguments === 'object') {
+                callObj.initialArgs = delta.arguments;
               }
             } else if (delta.type === 'google_search_call') {
               const searchObj = pendingCallsByIndex.get(event.index);
@@ -429,10 +463,31 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
                 emit('chat:change', conv.messages);
               }
             }
-          } else if (type === 'interaction.completed') {
-            if (event.interaction?.id) completedInteractionId = event.interaction.id;
-            if (event.interaction?.status) completedStatus = event.interaction.status;
-            if (event.interaction?.usage) totalTokensAccum = event.interaction.usage;
+          } else if (type === 'interaction.completed' || type === 'interaction.complete') {
+            const inter = event.interaction || event;
+            if (inter?.id) completedInteractionId = inter.id;
+            if (inter?.status) completedStatus = inter.status;
+            if (inter?.usage) totalTokensAccum = inter.usage;
+
+            // Fallback: if model output text arrived only in completed interaction payload
+            if (!turnTextReceived) {
+              let fallbackText = '';
+              if (typeof inter?.output_text === 'string' && inter.output_text) {
+                fallbackText = inter.output_text;
+              } else if (Array.isArray(inter?.steps)) {
+                fallbackText = inter.steps
+                  .filter((s) => s?.type === 'model_output')
+                  .map((s) => extractStepText(s.content))
+                  .join('');
+              } else if (Array.isArray(inter?.outputs)) {
+                fallbackText = extractStepText(inter.outputs);
+              }
+              if (fallbackText) {
+                turnTextReceived = true;
+                assistantMsg.text += fallbackText;
+                emit('chat:change', conv.messages);
+              }
+            }
           } else if (type === 'error' || event.error) {
             throw new Error(event.error?.message || event.message || 'Stream error from Gemini');
           }

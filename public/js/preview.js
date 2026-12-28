@@ -36,13 +36,24 @@ const CONSOLE_BRIDGE_SCRIPT = `
  * by inlining local CSS stylesheets and JS scripts referenced from index.html.
  */
 export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
+  const fileCount = Object.keys(filesMap || {}).length;
   const htmlKey = 'index.html' in filesMap
     ? 'index.html'
     : Object.keys(filesMap).find((k) => k.endsWith('.html'));
 
-  let html = htmlKey
-    ? filesMap[htmlKey]
-    : `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:24px;"><h2>No index.html found</h2><p>Create an index.html file to preview your app.</p></body></html>`;
+  if (!htmlKey) {
+    const emptyMsg = fileCount === 0
+      ? 'No files created yet. Select a folder on your PC or ask Flux to build an app.'
+      : 'Workspace has files, but no index.html entry page yet.';
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><style>
+      body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07080a;color:#9aa0ab;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;text-align:center;padding:24px;}
+      .box{max-width:340px;display:flex;flex-direction:column;align-items:center;gap:10px;}
+      h2{margin:0;font-size:15px;font-weight:600;color:#eceff4;}
+      p{margin:0;font-size:12.5px;line-height:1.55;}
+    </style></head><body><div class="box"><h2>Empty Workspace</h2><p>${emptyMsg}</p></div></body></html>`;
+  }
+
+  let html = filesMap[htmlKey];
 
   const lookupFile = (ref) => {
     const clean = ref.replace(/^\.?\//, '').split('?')[0].split('#')[0];
@@ -160,7 +171,9 @@ export function initPreview({ onAskFixError }) {
     const html = bundleWorkspaceHtml(proj.files, { includeBridge: true });
     iframe.srcdoc = html;
     const slug = proj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
-    previewUrlText.textContent = `flux://${slug}/index.html`;
+    previewUrlText.textContent = proj.localFolderName
+      ? `disk://${proj.localFolderName}/index.html`
+      : `flux://${slug}/index.html`;
   }
 
   function scheduleRefresh(delayMs = 280) {

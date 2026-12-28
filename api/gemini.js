@@ -25,12 +25,16 @@ async function readJsonBody(req) {
 }
 
 async function callUpstream(version, apiKey, payload) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': apiKey
+  };
+  if (payload.stream) {
+    headers.Accept = 'text/event-stream';
+  }
   return fetch(`https://generativelanguage.googleapis.com/${version}/interactions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    },
+    headers,
     body: JSON.stringify(payload)
   });
 }

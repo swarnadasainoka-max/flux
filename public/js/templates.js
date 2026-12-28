@@ -4,6 +4,12 @@
 
 export const WORKSPACE_TEMPLATES = [
   {
+    id: 'empty',
+    name: 'Empty Workspace',
+    description: 'Start completely blank with zero pre-built files — ideal for building from scratch or linking a local folder.',
+    files: {}
+  },
+  {
     id: 'launchpad',
     name: 'Aether Launchpad',
     description: 'Interactive web studio starter with live metrics, theme controls, and clean modular files.',

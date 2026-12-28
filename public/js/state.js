@@ -1,3 +1,4 @@
+import { deleteFileFromDisk, syncFileToDisk } from './fs-bridge.js';
 import { WORKSPACE_TEMPLATES } from './templates.js';
 
 const STORAGE_PROJECTS_KEY = 'flux_projects_v2';
@@ -36,18 +37,20 @@ export function createConversationObject(title = 'New Conversation') {
   };
 }
 
-function createProjectFromTemplate(templateId, customName, icon = 'cloud') {
+function createProjectFromTemplate(templateId = 'empty', customName = 'Flux', icon = 'cloud', initialFiles = null) {
   const tpl = WORKSPACE_TEMPLATES.find((t) => t.id === templateId) || WORKSPACE_TEMPLATES[0];
-  const files = { ...tpl.files };
-  const firstFile = Object.keys(files)[0] || 'index.html';
+  const files = initialFiles ? { ...initialFiles } : { ...tpl.files };
+  const fileNames = Object.keys(files);
+  const firstFile = fileNames[0] || '';
   const initialConv = createConversationObject('New Conversation');
   return {
     id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: customName?.trim() || tpl.name,
     icon,
     branch: 'main',
+    localFolderName: '',
     files,
-    openTabs: [firstFile],
+    openTabs: firstFile ? [firstFile] : [],
     activeFile: firstFile,
     conversations: [initialConv],
     activeConversationId: initialConv.id,
@@ -118,18 +121,34 @@ function loadRequestLogs() {
   }
 }
 
+function isUntouchedLegacyStarter(files) {
+  if (!files || typeof files !== 'object') return false;
+  const keys = Object.keys(files);
+  if (keys.length !== 3) return false;
+  return (
+    typeof files['index.html'] === 'string' &&
+    files['index.html'].includes('<title>Aether Workspace Starter</title>') &&
+    files['index.html'].includes('Aether IDE Sandbox')
+  );
+}
+
 function loadProjects() {
   try {
     const raw = localStorage.getItem(STORAGE_PROJECTS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure every project has conversations
         for (const p of parsed) {
           if (!Array.isArray(p.conversations) || p.conversations.length === 0) {
             const c = createConversationObject('New Conversation');
             p.conversations = [c];
             p.activeConversationId = c.id;
+          }
+          // Auto-clean untouched legacy Aether starter files so workspace starts empty
+          if (isUntouchedLegacyStarter(p.files)) {
+            p.files = {};
+            p.openTabs = [];
+            p.activeFile = '';
           }
         }
         return parsed;
@@ -138,7 +157,7 @@ function loadProjects() {
   } catch {
     // Fallback
   }
-  return [createProjectFromTemplate('launchpad', 'Flux', 'cloud')];
+  return [createProjectFromTemplate('empty', 'Flux', 'cloud')];
 }
 
 function loadAutomations() {
@@ -400,7 +419,7 @@ export function closeTab(path) {
   emit('files:change', { path, action: 'tab-close' });
 }
 
-export function upsertFile(path, content, { select = false, source = 'user' } = {}) {
+export function upsertFile(path, content, { select = false, source = 'user', skipDisk = false } = {}) {
   const cleanPath = path.replace(/^\/+/, '').trim();
   if (!cleanPath) return false;
   const proj = getActiveProject();
@@ -414,11 +433,16 @@ export function upsertFile(path, content, { select = false, source = 'user' } = 
     }
   }
   saveProjects();
+  if (!skipDisk) {
+    syncFileToDisk(cleanPath, content).catch((err) => {
+      console.warn('Local folder sync failed:', err);
+    });
+  }
   emit('files:change', { path: cleanPath, existed, source });
   return true;
 }
 
-export function deleteFile(path) {
+export function deleteFile(path, { skipDisk = false } = {}) {
   const proj = getActiveProject();
   if (!(path in proj.files)) return false;
   delete proj.files[path];
@@ -428,8 +452,40 @@ export function deleteFile(path) {
   }
   proj.updatedAt = Date.now();
   saveProjects();
+  if (!skipDisk) {
+    deleteFileFromDisk(path).catch((err) => {
+      console.warn('Local folder delete failed:', err);
+    });
+  }
   emit('files:change', { path, action: 'delete' });
   return true;
+}
+
+export function bindLocalFolderToActiveProject(folderName, filesMap) {
+  const proj = getActiveProject();
+  proj.name = folderName || proj.name;
+  proj.icon = 'folder';
+  proj.localFolderName = folderName || '';
+  proj.files = { ...(filesMap || {}) };
+  const keys = Object.keys(proj.files);
+  const preferred = keys.includes('index.html') ? 'index.html' : keys[0] || '';
+  proj.activeFile = preferred;
+  proj.openTabs = preferred ? [preferred] : [];
+  proj.updatedAt = Date.now();
+  saveProjects();
+  emit('projects:list', state.projects);
+  emit('project:change', proj);
+  emit('folder:change', { name: folderName });
+}
+
+export function clearActiveWorkspaceFiles() {
+  const proj = getActiveProject();
+  proj.files = {};
+  proj.openTabs = [];
+  proj.activeFile = '';
+  proj.updatedAt = Date.now();
+  saveProjects();
+  emit('files:change', { action: 'clear' });
 }
 
 export function hasConfiguredGeminiKey() {

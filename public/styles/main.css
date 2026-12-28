@@ -984,6 +984,11 @@ a:hover {
   color: var(--text-primary);
 }
 
+.folder-picker-btn.connected {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .composer-card {
   position: relative;
   border-radius: 13px;

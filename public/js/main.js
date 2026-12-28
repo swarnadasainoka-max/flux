@@ -2,9 +2,12 @@ import { initAdminPanel } from './admin.js';
 import { runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
+import { getConnectedFolderInfo, pickLocalFolder } from './fs-bridge.js';
 import { bundleWorkspaceHtml, initPreview } from './preview.js';
 import {
   addCustomAutomation,
+  bindLocalFolderToActiveProject,
+  clearActiveWorkspaceFiles,
   createNewProject,
   deleteConversation,
   formatRelativeTime,
@@ -88,6 +91,18 @@ function updateNavButtons() {
 
 function updateComposerMeta() {
   const proj = getActiveProject();
+  const folderInfo = getConnectedFolderInfo();
+  const folderBtn = document.getElementById('btnPickLocalFolder');
+  const folderLabel = document.getElementById('localFolderLabel');
+  if (folderBtn && folderLabel) {
+    const isLiveLinked = folderInfo.connected;
+    folderBtn.classList.toggle('connected', isLiveLinked);
+    folderLabel.textContent = isLiveLinked
+      ? `${folderInfo.name} (Synced)`
+      : proj.localFolderName
+        ? `Re-link ${proj.localFolderName}`
+        : 'Select Folder';
+  }
   document.getElementById('envModeLabel').textContent = state.settings.envMode || 'Remote';
   document.getElementById('composerProjectLabel').textContent = proj.name;
   document.getElementById('composerBranchLabel').textContent = proj.branch || 'main';
@@ -314,11 +329,32 @@ function bootstrap() {
     showToast('Downloaded project .zip archive', 'success');
   };
 
+  const handlePickLocalFolder = async () => {
+    try {
+      const picked = await pickLocalFolder();
+      if (!picked) return;
+      bindLocalFolderToActiveProject(picked.name, picked.files);
+      updateComposerMeta();
+      const count = Object.keys(picked.files).length;
+      showToast(
+        `Connected folder "${picked.name}" (${count} ${count === 1 ? 'file' : 'files'}). Flux will now write directly to this folder!`,
+        'success'
+      );
+    } catch (err) {
+      if (err?.message === 'UNSUPPORTED_BROWSER') {
+        showToast('Direct folder access requires Chrome, Edge, or Brave on desktop. Use Export (.zip) on this browser.', 'error');
+      } else {
+        showToast(`Could not open folder: ${err?.message || 'Permission denied'}`, 'error');
+      }
+    }
+  };
+
   const chatCtrl = initChatUI({
     showToast,
     onSubmitPrompt: runPromptFlow,
     onOpenWorkspaceTab: (tab) => drawerCtrl.openWorkspaceTab(tab),
     onSlashCommand: (cmd) => {
+      if (cmd === '/folder') { handlePickLocalFolder(); return true; }
       if (cmd === '/preview') { drawerCtrl.openWorkspaceTab('preview'); return true; }
       if (cmd === '/code') { drawerCtrl.openWorkspaceTab('code'); return true; }
       if (cmd === '/split') { drawerCtrl.openWorkspaceTab('split'); return true; }
@@ -451,6 +487,7 @@ function bootstrap() {
     togglePopover('composerProjectDropdown', e);
   });
 
+  document.getElementById('btnPickLocalFolder').addEventListener('click', handlePickLocalFolder);
   document.getElementById('btnComposerBranch').addEventListener('click', () => {
     drawerCtrl.openWorkspaceTab(state.drawerOpen ? state.drawerTab : 'code');
   });
@@ -503,6 +540,7 @@ function bootstrap() {
 
   // Top-right More Menu & Export Actions
   document.getElementById('btnMoreMenu').addEventListener('click', (e) => togglePopover('moreDropdown', e));
+  document.getElementById('btnMenuOpenFolder').addEventListener('click', () => { closeAllPopovers(); handlePickLocalFolder(); });
   document.getElementById('btnExportZip').addEventListener('click', () => { closeAllPopovers(); exportZipNow(); });
   document.getElementById('btnExportHtml').addEventListener('click', () => {
     closeAllPopovers();
@@ -525,6 +563,14 @@ function bootstrap() {
       renameActiveProject(next);
       showToast(`Renamed project to "${next.trim()}"`, 'success');
     }
+  });
+  document.getElementById('btnMenuClearFiles').addEventListener('click', () => {
+    closeAllPopovers();
+    if (!confirm('Clear all files from the active workspace?')) return;
+    clearActiveWorkspaceFiles();
+    editorCtrl.renderAll();
+    previewCtrl.refreshNow();
+    showToast('Workspace cleared', 'success');
   });
   document.getElementById('btnMenuToggleTheme').addEventListener('click', () => {
     closeAllPopovers();
