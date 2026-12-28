@@ -922,7 +922,7 @@ function bootstrap() {
     pcTokenInput.value = pcBridgeState.config.token || '';
     renderPcBridgeUi();
     openModal('pcBridgeModal');
-    pingPcBridge();
+    pingPcBridge({ auto: true });
   }
 
   document.getElementById('btnOpenPcBridge').addEventListener('click', openPcBridgeModal);
@@ -1252,19 +1252,22 @@ function bootstrap() {
     });
   }
 
+  const isAdminRouteInit =
+    window.location.pathname.replace(/\/+$/, '') === '/admin' ||
+    new URLSearchParams(window.location.search).get('admin') === '1';
+
   // Auto-pair if launched from FluxPCBridge.exe (?pc_pair=<TOKEN>), then silently ping
   const autoPaired = captureAutoPairFromUrl();
-  pingPcBridge().then((res) => {
-    if (autoPaired && res?.ok) {
-      showToast(`Auto-connected to ${res.info?.hostname || 'your PC'} via FluxPCBridge.exe!`, 'success');
-    }
-  });
+  if (!isAdminRouteInit || autoPaired) {
+    pingPcBridge({ auto: !autoPaired }).then((res) => {
+      if (autoPaired && res?.ok) {
+        showToast(`Auto-connected to ${res.info?.hostname || 'your PC'}!`, 'success');
+      }
+    });
+  }
 
   fetchServerStatus().then(() => {
-    const isAdminRoute =
-      window.location.pathname.replace(/\/+$/, '') === '/admin' ||
-      new URLSearchParams(window.location.search).get('admin') === '1';
-    if (isAdminRoute) {
+    if (isAdminRouteInit) {
       adminCtrl.openAdminModal();
     }
   });

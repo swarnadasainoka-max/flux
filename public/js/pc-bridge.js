@@ -24,7 +24,8 @@ function loadPcConfig() {
   const defaults = {
     url: 'http://127.0.0.1:4789',
     token: generatePairingToken(),
-    defaultCwd: ''
+    defaultCwd: '',
+    bridgeEnabled: false
   };
   try {
     const raw = localStorage.getItem(STORAGE_PC_KEY);
@@ -62,7 +63,7 @@ export function captureAutoPairFromUrl() {
     const url = new URL(window.location.href);
     const pairToken = (url.searchParams.get('pc_pair') || '').trim();
     if (pairToken && pairToken.startsWith('fluxpc_')) {
-      savePcConfig({ token: pairToken });
+      savePcConfig({ token: pairToken, bridgeEnabled: true });
       url.searchParams.delete('pc_pair');
       window.history.replaceState({}, '', url.pathname + url.search + url.hash);
       return true;
@@ -80,7 +81,7 @@ if (typeof window !== 'undefined') {
         const next = JSON.parse(e.newValue);
         if (next?.token && next.token !== pcBridgeState.config.token) {
           pcBridgeState.config = { ...pcBridgeState.config, ...next };
-          pingPcBridge();
+          pingPcBridge({ auto: false });
         }
       } catch {
         // Ignore
@@ -113,32 +114,48 @@ async function pcFetch(endpoint, method = 'GET', body = null) {
   return res.json();
 }
 
-export async function pingPcBridge() {
-  // 1. First check if we are running inside the standalone FLUX AI Desktop App (same-origin /api/pc/ping)
-  try {
-    const nativeRes = await fetch('/api/pc/ping', { method: 'GET' });
-    if (nativeRes.ok) {
-      const data = await nativeRes.json();
-      if (data?.ok) {
-        pcBridgeState.isDesktopApp = true;
-        pcBridgeState.connected = true;
-        pcBridgeState.info = data;
-        emit('pc:change', pcBridgeState);
-        return { ok: true, info: data, desktop: true };
+export async function pingPcBridge({ auto = false } = {}) {
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
+
+  // 1. Check same-origin standalone FLUX AI Desktop App (/api/pc/ping) — zero permission popups!
+  if (isLocalHost) {
+    try {
+      const nativeRes = await fetch('/api/pc/ping', { method: 'GET' });
+      if (nativeRes.ok) {
+        const data = await nativeRes.json();
+        if (data?.ok) {
+          pcBridgeState.isDesktopApp = true;
+          pcBridgeState.connected = true;
+          pcBridgeState.info = data;
+          emit('pc:change', pcBridgeState);
+          return { ok: true, info: data, desktop: true };
+        }
       }
+    } catch {
+      // Not running inside standalone desktop app
     }
-  } catch {
-    // Not running inside standalone desktop app; try external bridge below
   }
 
-  // 2. Fallback: External Local PC Bridge on 127.0.0.1:4789
+  // On HTTPS web pages (especially /admin), avoid triggering browser Private Network Access popups
+  // unless the user explicitly paired/enabled the local bridge or clicked Check Connection.
+  if (auto && !isLocalHost && !pcBridgeState.config.bridgeEnabled) {
+    return { ok: false, skipped: true };
+  }
+
+  // 2. External Local PC Bridge on 127.0.0.1:4789
   pcBridgeState.isDesktopApp = false;
   try {
     const data = await pcFetch('/ping', 'GET');
     if (data?.ok) {
       pcBridgeState.connected = true;
       pcBridgeState.info = data;
-      emit('pc:change', pcBridgeState);
+      if (!pcBridgeState.config.bridgeEnabled) {
+        savePcConfig({ bridgeEnabled: true });
+      } else {
+        emit('pc:change', pcBridgeState);
+      }
       return { ok: true, info: data };
     }
     pcBridgeState.connected = false;
