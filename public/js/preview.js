@@ -1,0 +1,215 @@
+import { getActiveProject, state } from './state.js';
+
+const CONSOLE_BRIDGE_SCRIPT = `
+<script>
+(function() {
+  const send = (level, args) => {
+    try {
+      const text = args.map((arg) => {
+        if (arg instanceof Error) return arg.stack || arg.message;
+        if (typeof arg === 'object' && arg !== null) {
+          try { return JSON.stringify(arg, null, 2); } catch { return String(arg); }
+        }
+        return String(arg);
+      }).join(' ');
+      window.parent.postMessage({ type: 'aether-console', level, text, time: Date.now() }, '*');
+    } catch {}
+  };
+  ['log', 'info', 'warn', 'error'].forEach((level) => {
+    const orig = console[level];
+    console[level] = function(...args) {
+      send(level, args);
+      if (orig) orig.apply(console, args);
+    };
+  });
+  window.addEventListener('error', (e) => {
+    send('error', [e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '')]);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    send('error', ['Unhandled Promise Rejection: ' + (e.reason?.message || e.reason)]);
+  });
+})();
+</script>`;
+
+/**
+ * Bundles virtual workspace files into a single self-contained HTML string
+ * by inlining local CSS stylesheets and JS scripts referenced from index.html.
+ */
+export function bundleWorkspaceHtml(filesMap, { includeBridge = true } = {}) {
+  const htmlKey = 'index.html' in filesMap
+    ? 'index.html'
+    : Object.keys(filesMap).find((k) => k.endsWith('.html'));
+
+  let html = htmlKey
+    ? filesMap[htmlKey]
+    : `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:24px;"><h2>No index.html found</h2><p>Create an index.html file to preview your app.</p></body></html>`;
+
+  const lookupFile = (ref) => {
+    const clean = ref.replace(/^\.?\//, '').split('?')[0].split('#')[0];
+    return clean in filesMap ? filesMap[clean] : null;
+  };
+
+  // Inline local <link rel="stylesheet" href="...">
+  html = html.replace(
+    /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
+    (match, href) => {
+      if (/^https?:\/\//i.test(href)) return match;
+      const css = lookupFile(href);
+      return css !== null ? `<style data-source="${href}">\n${css}\n</style>` : match;
+    }
+  );
+
+  // Also match href before rel
+  html = html.replace(
+    /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*\/?>/gi,
+    (match, href) => {
+      if (/^https?:\/\//i.test(href)) return match;
+      const css = lookupFile(href);
+      return css !== null ? `<style data-source="${href}">\n${css}\n</style>` : match;
+    }
+  );
+
+  // Inline local <script src="..."></script>
+  html = html.replace(
+    /<script\b([^>]*)src=["']([^"']+)["']([^>]*)><\/script>/gi,
+    (match, pre, src, post) => {
+      if (/^https?:\/\//i.test(src)) return match;
+      const js = lookupFile(src);
+      if (js === null) return match;
+      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
+      const attrs = `${pre} ${post}`.trim();
+      return `<script ${attrs} data-source="${src}">\n${safeJs}\n</script>`;
+    }
+  );
+
+  if (includeBridge) {
+    if (/<head\b[^>]*>/i.test(html)) {
+      html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${CONSOLE_BRIDGE_SCRIPT}`);
+    } else {
+      html = `${CONSOLE_BRIDGE_SCRIPT}\n${html}`;
+    }
+  }
+
+  return html;
+}
+
+export function initPreview({ onAskFixError }) {
+  const iframe = document.getElementById('previewIframe');
+  const frameContainer = document.getElementById('previewFrameContainer');
+  const previewUrlText = document.getElementById('previewUrlText');
+  const btnReload = document.getElementById('btnReloadPreview');
+  const btnOpenExternal = document.getElementById('btnOpenExternalPreview');
+  const btnToggleConsole = document.getElementById('btnToggleConsole');
+  const btnCloseConsole = document.getElementById('btnCloseConsole');
+  const btnClearConsole = document.getElementById('btnClearConsole');
+  const consoleDrawer = document.getElementById('consoleDrawer');
+  const consoleOutput = document.getElementById('consoleOutput');
+  const consoleBadge = document.getElementById('consoleBadge');
+  const consoleCountLabel = document.getElementById('consoleCountLabel');
+  const viewportBtns = document.querySelectorAll('[data-viewport]');
+
+  let refreshTimer = null;
+
+  function renderConsole() {
+    const logs = state.consoleLogs;
+    const errorCount = logs.filter((l) => l.level === 'error').length;
+    consoleCountLabel.textContent = `${logs.length} ${logs.length === 1 ? 'entry' : 'entries'}`;
+
+    if (errorCount > 0) {
+      consoleBadge.textContent = String(errorCount);
+      consoleBadge.classList.remove('hidden');
+    } else {
+      consoleBadge.classList.add('hidden');
+    }
+
+    if (logs.length === 0) {
+      consoleOutput.innerHTML = '<div class="console-empty">No console output yet.</div>';
+      return;
+    }
+
+    consoleOutput.innerHTML = '';
+    for (const entry of logs) {
+      const row = document.createElement('div');
+      row.className = `console-row level-${entry.level}`;
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'console-row-text';
+      textSpan.textContent = `[${entry.level.toUpperCase()}] ${entry.text}`;
+      row.appendChild(textSpan);
+
+      if (entry.level === 'error' && onAskFixError) {
+        const fixBtn = document.createElement('button');
+        fixBtn.className = 'btn btn-secondary btn-xs';
+        fixBtn.textContent = 'Fix with Aether';
+        fixBtn.addEventListener('click', () => onAskFixError(entry.text));
+        row.appendChild(fixBtn);
+      }
+      consoleOutput.appendChild(row);
+    }
+    consoleOutput.scrollTop = consoleOutput.scrollHeight;
+  }
+
+  function clearConsole() {
+    state.consoleLogs = [];
+    renderConsole();
+  }
+
+  function refreshNow() {
+    const proj = getActiveProject();
+    clearConsole();
+    const html = bundleWorkspaceHtml(proj.files, { includeBridge: true });
+    iframe.srcdoc = html;
+    const slug = proj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'workspace';
+    previewUrlText.textContent = `aether://${slug}/index.html`;
+  }
+
+  function scheduleRefresh(delayMs = 280) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refreshNow, delayMs);
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.data?.type !== 'aether-console') return;
+    state.consoleLogs.push({
+      level: event.data.level || 'log',
+      text: event.data.text || '',
+      time: event.data.time || Date.now()
+    });
+    if (state.consoleLogs.length > 100) {
+      state.consoleLogs.shift();
+    }
+    renderConsole();
+  });
+
+  btnReload.addEventListener('click', refreshNow);
+
+  btnOpenExternal.addEventListener('click', () => {
+    const proj = getActiveProject();
+    const html = bundleWorkspaceHtml(proj.files, { includeBridge: false });
+    const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  });
+
+  btnToggleConsole.addEventListener('click', () => {
+    consoleDrawer.classList.toggle('collapsed');
+  });
+  btnCloseConsole.addEventListener('click', () => {
+    consoleDrawer.classList.add('collapsed');
+  });
+  btnClearConsole.addEventListener('click', clearConsole);
+
+  viewportBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const vp = btn.getAttribute('data-viewport');
+      viewportBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      frameContainer.className = `preview-frame-container viewport-${vp}`;
+    });
+  });
+
+  renderConsole();
+  refreshNow();
+
+  return { refreshNow, scheduleRefresh, clearConsole };
+}

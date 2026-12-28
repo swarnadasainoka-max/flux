@@ -1,0 +1,14 @@
+{
+  "name": "aether-ide",
+  "version": "1.0.0",
+  "description": "Aether IDE — Agentic AI Coding Workspace powered by Google Gemini Interactions API",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
