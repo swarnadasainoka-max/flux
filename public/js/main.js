@@ -1,3 +1,4 @@
+import { initAdminPanel } from './admin.js';
 import { runAgentPrompt, runInteractiveDemo, stopAgentRun } from './agent.js';
 import { initChatUI } from './chat-ui.js';
 import { initEditor } from './editor.js';
@@ -305,6 +306,8 @@ function bootstrap() {
     openModal('settingsModal');
   };
 
+  const adminCtrl = initAdminPanel({ showToast });
+
   const exportZipNow = () => {
     const proj = getActiveProject();
     triggerDownload(buildZipBlob(proj.files), `${slugifyFilename(proj.name, 'flux-project')}.zip`);
@@ -319,7 +322,8 @@ function bootstrap() {
       if (cmd === '/preview') { drawerCtrl.openWorkspaceTab('preview'); return true; }
       if (cmd === '/code') { drawerCtrl.openWorkspaceTab('code'); return true; }
       if (cmd === '/split') { drawerCtrl.openWorkspaceTab('split'); return true; }
-      if (cmd === '/new') { startNewConversation(); chatCtrl.focusInput(); return true; }
+      if (cmd === '/admin') { adminCtrl.openAdminModal(); return true; }
+      if (cmd === '/new') { startNewConversation(); drawerCtrl.setDrawerOpen(false); chatCtrl.focusInput(); return true; }
       if (cmd === '/export') { exportZipNow(); return true; }
       if (cmd === '/settings') { openSettingsModal(); return true; }
       if (cmd === '/demo') {
@@ -789,6 +793,8 @@ function bootstrap() {
   document.getElementById('btnQuickSearch').addEventListener('click', openQuickSearch);
   searchInput.addEventListener('input', () => renderQuickSearch(searchInput.value));
 
+  document.getElementById('btnOpenAdmin').addEventListener('click', () => adminCtrl.openAdminModal());
+
   // Modal close handlers & global click/keyboard shortcuts
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
@@ -816,12 +822,16 @@ function bootstrap() {
       previewCtrl.refreshNow();
       showToast('Workspace saved & preview refreshed', 'success');
     } else if (e.key === 'Escape') {
-      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'searchModal'].forEach(closeModal);
+      ['settingsModal', 'newProjectModal', 'automationsModal', 'pluginsModal', 'searchModal', 'adminModal'].forEach(closeModal);
       closeAllPopovers();
     }
   });
 
-  fetchServerStatus();
+  fetchServerStatus().then(() => {
+    if (new URLSearchParams(window.location.search).get('admin') === '1') {
+      adminCtrl.openAdminModal();
+    }
+  });
 }
 
 bootstrap();

@@ -1,4 +1,5 @@
 import {
+  addRequestLog,
   deleteFile,
   emit,
   getActiveConversation,
@@ -307,12 +308,15 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
 
   const envMode = state.settings.envMode || 'Remote';
   const execMode = state.settings.execMode || 'Turbo';
-  const systemInstruction =
+  const defaultInstruction =
     envMode === 'Chat'
       ? SYSTEM_INSTRUCTION_CHAT
       : execMode === 'Plan'
         ? SYSTEM_INSTRUCTION_PLAN
         : SYSTEM_INSTRUCTION_AGENT;
+  const systemInstruction = state.settings.customSystemPrompt?.trim() || defaultInstruction;
+  const maxSteps = Math.max(1, Math.min(15, Number(state.settings.maxAgentSteps) || MAX_AGENT_STEPS));
+  const requestStartedAt = Date.now();
 
   let contextualInput = prompt;
   if (envMode !== 'Chat') {
@@ -338,7 +342,7 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       includeGoogleSearch: Boolean(state.settings.searchGrounding)
     });
 
-    for (let stepTurn = 0; stepTurn < MAX_AGENT_STEPS; stepTurn++) {
+    for (let stepTurn = 0; stepTurn < maxSteps; stepTurn++) {
       const pendingCallsByIndex = new Map();
       let completedInteractionId = null;
       let completedStatus = 'completed';
@@ -511,6 +515,16 @@ export async function runAgentPrompt(userPrompt, { onWorkspaceUpdated, onAutoOpe
       assistantMsg.error = err.message || 'Failed to communicate with Gemini API.';
     }
   } finally {
+    addRequestLog({
+      model: state.settings.model,
+      mode: `${envMode}/${execMode}`,
+      prompt: prompt.slice(0, 120),
+      tokens: assistantMsg.usage?.total_tokens || 0,
+      latencyMs: Date.now() - requestStartedAt,
+      toolsCount: assistantMsg.toolCalls.length,
+      ok: !assistantMsg.error,
+      error: assistantMsg.error
+    });
     assistantMsg.streaming = false;
     conv.updatedAt = Date.now();
     state.isGenerating = false;

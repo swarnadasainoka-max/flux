@@ -4,6 +4,7 @@ const STORAGE_PROJECTS_KEY = 'flux_projects_v2';
 const STORAGE_SETTINGS_KEY = 'flux_settings_v2';
 const STORAGE_ACTIVE_KEY = 'flux_active_v2';
 const STORAGE_AUTOMATIONS_KEY = 'flux_automations_v2';
+const STORAGE_LOGS_KEY = 'flux_request_logs_v2';
 
 const listeners = new Map();
 
@@ -92,7 +93,10 @@ function loadSettings() {
     envMode: 'Remote',
     execMode: 'Turbo',
     searchGrounding: false,
-    theme: 'dark'
+    theme: 'dark',
+    customSystemPrompt: '',
+    maxAgentSteps: 10,
+    adminPinHash: ''
   };
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
@@ -100,6 +104,17 @@ function loadSettings() {
     return { ...defaults, ...JSON.parse(raw) };
   } catch {
     return defaults;
+  }
+}
+
+function loadRequestLogs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_LOGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 
@@ -145,6 +160,7 @@ export const state = {
   activeConversationId: null,
   settings: loadSettings(),
   automations: loadAutomations(),
+  requestLogs: loadRequestLogs(),
   hasServerKey: false,
   isGenerating: false,
   drawerOpen: false,
@@ -154,6 +170,33 @@ export const state = {
   navHistory: [],
   navIndex: -1
 };
+
+export function addRequestLog(entry) {
+  state.requestLogs.unshift({
+    id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    time: new Date().toISOString(),
+    ...entry
+  });
+  if (state.requestLogs.length > 200) {
+    state.requestLogs = state.requestLogs.slice(0, 200);
+  }
+  try {
+    localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(state.requestLogs));
+  } catch {
+    // Ignore storage quota errors
+  }
+  emit('logs:change', state.requestLogs);
+}
+
+export function clearRequestLogs() {
+  state.requestLogs = [];
+  try {
+    localStorage.removeItem(STORAGE_LOGS_KEY);
+  } catch {
+    // Ignore
+  }
+  emit('logs:change', state.requestLogs);
+}
 
 // Always start on a clean New Conversation on fresh page load if existing active has none, or restore active project
 const savedActive = (() => {

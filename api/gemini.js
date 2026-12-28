@@ -1,8 +1,7 @@
 /**
  * POST /api/gemini
- * Streaming proxy to the official Google Gemini Interactions API.
- * Uses X-Gemini-Api-Key request header if supplied by the user in Settings,
- * otherwise falls back to server-side GEMINI_API_KEY / GOOGLE_API_KEY env var.
+ * Streaming proxy to the official Google Gemini Interactions API with automatic
+ * v1 -> v1beta fallback if needed, and clean error reporting.
  */
 const ALLOWED_API_VERSIONS = new Set(['v1', 'v1beta']);
 const ALLOWED_MODELS = new Set([
@@ -15,18 +14,25 @@ const ALLOWED_MODELS = new Set([
 ]);
 
 async function readJsonBody(req) {
-  if (req.body && typeof req.body === 'object') {
-    return req.body;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body);
-  }
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string' && req.body.trim()) return JSON.parse(req.body);
   const chunks = [];
   for await (const chunk of req) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? JSON.parse(raw) : {};
+}
+
+async function callUpstream(version, apiKey, payload) {
+  return fetch(`https://generativelanguage.googleapis.com/${version}/interactions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify(payload)
+  });
 }
 
 export default async function handler(req, res) {
@@ -68,40 +74,52 @@ export default async function handler(req, res) {
     ? body.model.trim()
     : 'gemini-helium';
 
-  // Build clean Gemini Interactions API payload
   const payload = {
     model: ALLOWED_MODELS.has(model) ? model : 'gemini-helium',
     input: body.input,
     stream: body.stream !== false
   };
 
-  if (body.previous_interaction_id) {
-    payload.previous_interaction_id = body.previous_interaction_id;
-  }
-  if (body.system_instruction) {
-    payload.system_instruction = body.system_instruction;
-  }
-  if (Array.isArray(body.tools) && body.tools.length > 0) {
-    payload.tools = body.tools;
-  }
+  if (body.previous_interaction_id) payload.previous_interaction_id = body.previous_interaction_id;
+  if (body.system_instruction) payload.system_instruction = body.system_instruction;
+  if (Array.isArray(body.tools) && body.tools.length > 0) payload.tools = body.tools;
   if (body.generation_config && typeof body.generation_config === 'object') {
-    payload.generation_config = body.generation_config;
+    payload.generation_config = { ...body.generation_config };
   }
-  if (typeof body.store === 'boolean') {
-    payload.store = body.store;
-  }
-
-  const endpoint = `https://generativelanguage.googleapis.com/${requestedVersion}/interactions`;
+  if (typeof body.store === 'boolean') payload.store = body.store;
 
   try {
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify(payload)
-    });
+    let upstream = await callUpstream(requestedVersion, apiKey, payload);
+
+    // Fallback to v1beta if v1 returns 404 for a preview surface
+    if (upstream.status === 404 && requestedVersion === 'v1') {
+      upstream = await callUpstream('v1beta', apiKey, payload);
+    }
+
+    // Fallback if a model rejects thinking_level in generation_config
+    if (upstream.status === 400 && payload.generation_config?.thinking_level) {
+      const clonedError = await upstream.text();
+      if (/thinking_level/i.test(clonedError)) {
+        const retryPayload = {
+          ...payload,
+          generation_config: { ...payload.generation_config }
+        };
+        delete retryPayload.generation_config.thinking_level;
+        if (Object.keys(retryPayload.generation_config).length === 0) {
+          delete retryPayload.generation_config;
+        }
+        upstream = await callUpstream(requestedVersion, apiKey, retryPayload);
+      } else {
+        let parsedError;
+        try {
+          parsedError = JSON.parse(clonedError);
+        } catch {
+          parsedError = { error: { message: clonedError || 'Bad request (400)' } };
+        }
+        res.status(400).json(parsedError);
+        return;
+      }
+    }
 
     if (!upstream.ok) {
       const errorText = await upstream.text();

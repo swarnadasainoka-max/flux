@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import statusHandler from './api/status.js';
 import geminiHandler from './api/gemini.js';
+import healthHandler from './api/health.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -52,6 +53,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/gemini') {
       return await geminiHandler(req, res);
+    }
+    if (pathname === '/api/health') {
+      return await healthHandler(req, res);
     }
 
     const safePath = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
